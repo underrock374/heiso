@@ -29,6 +29,8 @@ public static class Fh6Packet
     public static readonly int Drivetrain = Idx("drivetrain");
     public static readonly int NumCylinders = Idx("num_cylinders");
     public static readonly int Speed = Idx("speed");
+    public static readonly int Accel = Idx("accel");
+    public static readonly int Brake = Idx("brake");
     public static readonly int DistTraveled = Idx("dist_traveled");
     public static readonly int CurRaceTime = Idx("cur_race_time");
     public static readonly int RacePos = Idx("race_pos");

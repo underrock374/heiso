@@ -70,7 +70,8 @@ internal sealed class TypeScriptWriter
         if (first != null) _out.Append($"  {first}\n");
         var props = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.GetMethod != null && p.GetIndexParameters().Length == 0)
-            .Where(p => p.GetCustomAttribute<JsonIgnoreAttribute>() == null && p.GetCustomAttribute<JsonExtensionDataAttribute>() == null)
+            // 書かないことのあるキー(WhenWritingNull など)は型に入れる(null なら無いだけ)。いつも書かないものだけ外す
+            .Where(p => p.GetCustomAttribute<JsonIgnoreAttribute>() is not { Condition: JsonIgnoreCondition.Always } && p.GetCustomAttribute<JsonExtensionDataAttribute>() == null)
             .Where(p => p.Name != "EqualityContract")
             .OrderBy(p => p.MetadataToken);
         foreach (var p in props)

@@ -106,6 +106,29 @@ const FrictionCircle = {
     return { fl: s.fl[pos], fr: s.fr[pos], rl: s.rl[pos], rr: s.rr[pos] };
   },
 
+  /**
+   * 動画に重ねる小さい図(overlay.js)用: 今の描くもの(kind)での、行 pos の点と円。右の欄の図と同じ値。
+   * { kind, scaleMax, base(舗装の円。無ければ null), x, y(点。出せない行は null), ring(今いる路面の円。無ければ null), group, over(スリップが限界を超えた) }。
+   * C# からまだ届いていなければ null
+   */
+  overlayInfo(pos) {
+    if (!this.view || !this.data) return null;
+    const v = pos == null || pos < 0 ? null : this._at(pos);
+    const info = v ? this._ringInfo(pos) : null;
+    return {
+      kind: this.kind, scaleMax: this.scaleMax, base: this.rings.has(0) ? this.rings.get(0) : null,
+      x: v ? v[0] : null, y: v ? v[1] : null, ring: info ? info.ring : null, group: info ? info.group : null,
+      over: v ? this._slipOver(pos) : false,
+    };
+  },
+
+  /** 行 i のスリップ(前後の大きい方)が 1(限界)を超えているか */
+  _slipOver(i) {
+    const d = this.data, a = d.slipF ? d.slipF[i] : null, b = d.slipR ? d.slipR[i] : null;
+    const slip = a == null && b == null ? 0 : Math.max(a ?? 0, b ?? 0);
+    return slip > 1;
+  },
+
   /** 今の描くものでの、今の行の { mag(点の中心からの長さ), group, ring(その路面の円の半径。無ければ null) }(円の強調と割合に使う) */
   _ringInfo(pos) {
     const v = this._at(pos);
@@ -243,11 +266,6 @@ const FrictionCircle = {
       }
       return;
     }
-    const slipOf = (i) => {
-      const a = d.slipF[i], b = d.slipR[i];
-      return a == null && b == null ? 0 : Math.max(a ?? 0, b ?? 0);
-    };
-
     // 今いる路面の円を強調(舗装以外なら、舗装の円の内側にこの円が出る)
     const info = this._ringInfo(pos);
     const ring = info && info.ring != null ? info.ring : null;
@@ -290,6 +308,7 @@ const FrictionCircle = {
 
     // 4 輪の棒(荷重移動のとき。点と軌跡の下に)
     if (this.kind === "load") this._drawWheels(g, dpr, pos);
+    else this._drawTires(g, dpr, pos);   // 摩擦円の図では、タイヤごとの小さい円(ACR)
 
     // 軌跡(つながっている直近の数秒。古いほど薄く)
     if (this.trailSec > 0) {
@@ -300,7 +319,7 @@ const FrictionCircle = {
         if (!a || !b) continue;
         const [x0, y0] = this._xy(a[0], a[1]), [x1, y1] = this._xy(b[0], b[1]);
         g.globalAlpha = 0.12 + 0.75 * ((j - k) / Math.max(1, pos - k));
-        g.strokeStyle = g.fillStyle = slipOf(j) > 1 ? GG_SLIP_COLOR : GG_NORMAL_COLOR;
+        g.strokeStyle = g.fillStyle = this._slipOver(j) ? GG_SLIP_COLOR : GG_NORMAL_COLOR;
         g.lineWidth = 1.5 * dpr;
         g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
         g.beginPath(); g.arc(x1, y1, 1.8 * dpr, 0, Math.PI * 2); g.fill();
@@ -310,7 +329,7 @@ const FrictionCircle = {
 
     // 今の点(スリップが限界を超えていればオレンジ。表示の上限で丸めたときは中を抜く)
     const v = this._at(pos), [px, py, capped] = this._xy(v[0], v[1]);
-    const over = slipOf(pos) > 1;
+    const over = this._slipOver(pos);
     g.lineWidth = 1.5 * dpr;
     g.beginPath();
     g.arc(px, py, GG_DOT_R * dpr, 0, Math.PI * 2);
@@ -329,13 +348,58 @@ const FrictionCircle = {
     g.fillStyle = "#e6e8eb";
     g.font = `${11 * dpr}px "Yu Gothic UI", sans-serif`;
     g.textAlign = "left";
-    g.fillText(this.kind === "load" ? t("縮みの差 {pct}%", { pct: Math.round(info.mag * 100) }) : t("合成 {g} G", { g: info.mag.toFixed(2) }),
-      6 * dpr, 28 * dpr);
+    // 輪ごとの荷重がある取得元(ACR)は、縮みの差ではなく、移った荷重(N)
+    const loadText = d.loadScaleN ? t("移った荷重 {n} N", { n: Math.round(info.mag * d.loadScaleN) }) : t("縮みの差 {pct}%", { pct: Math.round(info.mag * 100) });
+    g.fillText(this.kind === "load" ? loadText : t("合成 {g} G", { g: info.mag.toFixed(2) }), 6 * dpr, 28 * dpr);
     if (ring != null && ring > 0) {
       g.fillStyle = info.mag > ring ? GG_SLIP_COLOR : "#9aa1ab";
       g.fillText(t("円の {pct}%", { pct: Math.round((info.mag / ring) * 100) }), 6 * dpr, 42 * dpr);
     }
 
+  },
+
+  /**
+   * タイヤごとの摩擦円(輪ごとの荷重とタイヤの力がある取得元。ACR。作業指示 013)。摩擦円の図(kind = "gg")のとき、
+   * 4 輪の棒と同じ並び(上が前輪、左が左のタイヤ)に、その輪が出せる力の目安の円と、今の力の点を出す(力は N。横 = 右が正、縦 = 加速が正)。
+   * 円の大きさ = 今の荷重 × その輪の上限(C# の TireFriction。選んでいるレースで使った摩擦の上位 2%)。荷重が乗った輪ほど円が大きい。
+   * 破線の円 = 静止時の荷重のときの大きさ(荷重移動で、どの輪の円が増えた・減ったかの目安)。点が円を超えていればオレンジ。
+   * 目盛りは 4 輪で共通(静止時の 2 倍の荷重 × いちばん大きい上限 = 小さい円の枠)。浮いている輪は円を描かない
+   */
+  _drawTires(g, dpr, pos) {
+    // 値は C# の TireFriction.View(「ならし」の幅でならした力と荷重、超えた印。超え終わってからも少しの間は印が残る)
+    const d = this.data, tire = this.f ? this.f.tires : null, rings = this.f ? this.f.tireRings : null, kN = d.loadScaleN;
+    if (!tire || !rings || !kN) return;
+    const top = Math.max(...rings.map((x) => (x != null && x > 0 ? x : 0)));
+    if (!(top > 0)) return;
+    const ref = top * kN;                     // 枠に当たる力(N)
+    const G = this._geom, R = this.scaleMax * G.s;
+    const r = Math.max(16 * dpr, R * 0.24);   // 枠の半径(px)
+    const dx = R * 0.62, dy = R * 0.72;
+    const at = { fl: [-dx, -dy], fr: [dx, -dy], rl: [-dx, dy], rr: [dx, dy] };
+    LT_WHEELS.forEach((w, k) => {
+      const ring = rings[k];
+      if (ring == null || !(ring > 0)) return;
+      const cx = G.cx + at[w][0], cy = G.cy + at[w][1];
+      g.globalAlpha = 0.6;
+      g.strokeStyle = "#9aa1ab";
+      g.lineWidth = 1 * dpr;
+      g.setLineDash([3 * dpr, 3 * dpr]);
+      g.beginPath(); g.arc(cx, cy, r * (ring * kN / 2) / ref, 0, Math.PI * 2); g.stroke();   // 静止時の荷重のときの円
+      g.setLineDash([]);
+      const x = tire[w].x[pos], y = tire[w].y[pos], load = tire[w].l[pos];
+      if (x == null || y == null || load == null) { g.globalAlpha = 1; return; }   // 浮いている
+      const cap = ring * load;                // 今出せる力の目安(N)
+      const over = ((tire.over[pos] || 0) >> k & 1) === 1;   // 円を超えた(C# の判定。少しの間残る)
+      g.globalAlpha = 0.9;
+      g.strokeStyle = over ? GG_SLIP_COLOR : "#cfd6e4";
+      g.lineWidth = (over ? 3.5 : 1.5) * dpr;
+      g.beginPath(); g.arc(cx, cy, r * Math.min(1.3, cap / ref), 0, Math.PI * 2); g.stroke();
+      const m = Math.hypot(x, y), k2 = Math.min(1.3 * ref, m) / Math.max(m, 1e-9);
+      const px = cx + (x / ref) * k2 * r, py = cy - (y / ref) * k2 * r;
+      g.fillStyle = over ? GG_SLIP_COLOR : "#ffcc33";
+      g.beginPath(); g.arc(px, py, 3.5 * dpr, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = 1;
+    });
   },
 
   /**

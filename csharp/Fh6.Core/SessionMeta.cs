@@ -10,6 +10,9 @@ public sealed class SessionMeta
 {
     public string Format { get; set; } = "fh6-recorder/1";
     public string AppVersion { get; set; } = typeof(SessionMeta).Assembly.GetName().Version?.ToString(3) ?? "";
+
+    /// <summary>記録したゲーム(fh6 / acr。2026-11-28 から)。キーが無い記録は fh6 として読む</summary>
+    public string Game { get; set; } = Fh6Run.GameId;
     public bool Complete { get; set; }
     public SessionInfo Session { get; set; } = new();
     public SessionFiles Files { get; set; } = new();

@@ -55,10 +55,13 @@ public sealed record HostRestore(double Sec, bool Play, bool Quiet, int? Race) :
 
 // ---- 記録 ----
 
-/// <summary>開いている記録(画面の全部を作り直す)。keepVideo なら動画の位置はそのまま。race は選んでいるレース(SelectionViewModel。null なら「全体」)</summary>
+/// <summary>
+/// 開いている記録(画面の全部を作り直す)。keepVideo なら動画の位置はそのまま。race は選んでいるレース(SelectionViewModel。null なら「全体」)。
+/// replayVideo は、表示している映像がゲームのリプレイか(割り当てたリプレイか、リプレイを書き出したパッケージ)
+/// </summary>
 public sealed record HostSession(
     bool KeepVideo, string Name, string Label, string? Comment, bool Package, string StartedAt, bool Complete,
-    string? VideoUrl, VideoChoice[] Videos, string? ActiveVideo, AltVideoInfo? Alt, bool CanAddVideo, bool HasRecording, string? VideoError,
+    string? VideoUrl, VideoChoice[] Videos, string? ActiveVideo, AltVideoInfo? Alt, bool ReplayVideo, bool CanAddVideo, bool HasRecording, string? VideoError,
     string Method, string? MapError, SyncInfo Sync, int Rows, double? Fps,
     SessionSeries? Series, SessionMarks? Marks, MeasureData Measure, int? Race) : HostMessage;
 
@@ -101,7 +104,8 @@ public sealed record FfmpegEncoderChoice(string Id, string Name);
 /// リプレイを探した結果(レースごと)。selected は選ぶレース。
 /// assigned は録画の中のリプレイを割り当て済みのレース(「採用」「手動で合わせる」で作り直す前に確かめる)
 /// </summary>
-public sealed record HostReplayFound(ReplayFoundItem[] Results, int? Selected, ReplayAssignedItem[] Assigned) : HostMessage;
+/// <summary>リプレイを探した結果。realTime は実時間で流れるリプレイ(ACR。作業指示 014)を探したか</summary>
+public sealed record HostReplayFound(ReplayFoundItem[] Results, int? Selected, ReplayAssignedItem[] Assigned, bool RealTime = false) : HostMessage;
 
 /// <summary>
 /// 割り当て済みのリプレイの今の合わせ方。manual は手動で合わせたか、zero は先頭の動画の秒、
@@ -109,8 +113,15 @@ public sealed record HostReplayFound(ReplayFoundItem[] Results, int? Selected, R
 /// </summary>
 public sealed record ReplayAssignedItem(int Race, string Id, bool Manual, double Zero, double ShiftMs, double? ShiftFrames);
 
+/// <summary>
+/// リプレイを探した結果(レースごと)。method は VideoAltSync の method。
+/// 実時間で流れるリプレイ(ACR)は offset(リプレイの動画の秒 − 走りの動画の秒)と matches(検算で合ったリスポーンの暗転の数)も
+/// </summary>
 public sealed record ReplayFoundItem(
-    int Race, bool Found, double? Zero, double? End, double Duration, string? Confidence, double? Corr, double? Lag, string? Warning);
+    int Race, bool Found, double? Zero, double? End, double Duration, string? Confidence, double? Corr, double? Lag, string? Warning,
+    string? Method = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Offset = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Matches = null);
 
 /// <summary>割り当てた動画が見つからない(changed なら、ファイルはあるが中身が変わった)</summary>
 public sealed record HostVideoMissing(string? Id, bool Changed, string? Active) : HostMessage;
@@ -147,7 +158,22 @@ public sealed record HostRaceSelected(int? Race, string Cause) : HostMessage;
 /// loadLong・loadLat・grip はグラフの系列(全部の行。%、小数 1 桁)
 /// </summary>
 public sealed record HostFriction(
-    int? Race, double? Sec, FrictionView Gg, FrictionView Load, double[]? BaseWheels, double?[] LoadLong, double?[] LoadLat, double?[] Grip) : HostMessage;
+    int? Race, double? Sec, FrictionView Gg, FrictionView Load, double[]? BaseWheels, double?[]? LoadLong, double?[]? LoadLat, double?[] Grip,
+    // 輪ごとの荷重があるとき(ACR。作業指示 013): 荷重移動は N(前後は正 = 後ろへ移った、左右は正 = 左へ移った)。そのとき LoadLong・LoadLat(%)は null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? LoadLongN = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? LoadLatN = null,
+    // タイヤごとの円(使った摩擦の上位 2%。fl・fr・rl・rr。作れなければ null)と、前輪・後輪の「使った摩擦 ÷ 円」(%、小数 1 桁)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? TireRings = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? FrictionF = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? FrictionR = null,
+    // 摩擦円の図の小さい円に描く値(ならした力と荷重、超えた印)。タイヤの力が無ければ null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TireView? Tires = null) : HostMessage;
+
+/// <summary>
+/// 摩擦円の図の小さい円(作業指示 013): 輪ごとに、ならした力(横・縦)と荷重(N、整数)。
+/// Over は行ごとの 4 輪の「円を超えた」印(輪 k = fl・fr・rl・rr の順に 0〜3 の k ビット目)。超え終わってからも TireFriction.OverHoldSec の間は立てたまま
+/// </summary>
+public sealed record TireView(TireWheel Fl, TireWheel Fr, TireWheel Rl, TireWheel Rr, int?[] Over);
 
 /// <summary>
 /// 摩擦円か荷重移動の 1 つ。x・y は行ごとの点(摩擦円は [横 G, 前後 G]、荷重移動は基準からの縮みの差 [右 − 左, 前 − 後ろ]。丸めない。無ければ null)。

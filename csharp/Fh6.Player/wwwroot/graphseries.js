@@ -12,6 +12,8 @@ const SERIES = {
   gear:    { label: t("ギア"),       unit: "gear", stroke: "#b8bec7", stepped: true, width: 1 },
   accel:   { label: t("アクセル"),   unit: "pct",  stroke: "#4cd07d" },
   brake:   { label: t("ブレーキ"),   unit: "pct",  stroke: "#ff5d5d" },
+  // サイドブレーキ(0〜100%)。取得元に無ければ(FH6 は今は出していない)系列が無く、段に描かない。ACR は後輪のロックからの推定で 0 / 100
+  handbrake: { label: t("サイドブレーキ"), unit: "pct", stroke: "#ffa94d", width: 1.2 },
   steer:   { label: t("操舵"),       unit: "spct", stroke: "#c792ea" },
   turn:    { label: t("旋回"),       unit: "turn", stroke: "#f5c542", width: 1.2 },
   slipF:   { label: t("前輪スリップ"), unit: "slip", stroke: "#ff9f43" },
@@ -25,6 +27,12 @@ const SERIES = {
   // G と同じ段に重ねて遅れを見るので、向きを G に合わせる(前後は正 = 後ろが沈む = 加速の側、左右は正 = 左が沈む = 右コーナーの側)
   loadLong: { label: t("前後の荷重"), unit: "load", stroke: "#fbbf24", width: 1.6 },
   loadLat:  { label: t("左右の荷重"), unit: "load", stroke: "#fde68a", width: 1.6 },
+  // 実測の荷重移動(輪ごとの荷重がある取得元。ACR。作業指示 013)。N。向きは上と同じ(前後は正 = 後ろへ移った、左右は正 = 左へ移った)
+  loadLongN: { label: t("前後の荷重"), unit: "newton", stroke: "#fbbf24", width: 1.6 },
+  loadLatN:  { label: t("左右の荷重"), unit: "newton", stroke: "#fde68a", width: 1.6 },
+  // タイヤごとの摩擦(ACR)。前輪・後輪の 2 輪の「使った摩擦 ÷ その輪の円」の平均。100 = その輪がこの走りで使った上位 2%
+  frictionF: { label: t("前輪の摩擦"), unit: "tire", stroke: "#ff9f43" },
+  frictionR: { label: t("後輪の摩擦"), unit: "tire", stroke: "#54a0ff" },
   // 合成 G ÷ その路面の摩擦円の円(FrictionCircle.gripSeries)。100 = この走りで出した最大(上位 2%)。グリップをどれだけ使えたか
   grip:     { label: t("摩擦円の %"), unit: "grip", stroke: "#c4b5fd", width: 1.3 },
   grade:   { label: t("勾配"),       unit: "grade", stroke: "#a3e635" },
@@ -53,6 +61,8 @@ const UNITS = {
   g:     { label: t("G 前後は正=加速・横は正=右"), range: (u, min, max) => { const a = Math.max(1, Math.abs(min || 0), Math.abs(max || 0)); return [-a, a]; } },
   // 0 を真ん中にそろえる(G の段に重ねたとき、両方の 0 が同じ高さになるように)
   grip:  { label: t("% 100=その路面の円"), range: (u, min, max) => [0, Math.min(150, Math.max(120, max || 0))] },
+  tire:  { label: t("% 100=その輪の円"), range: (u, min, max) => [0, Math.min(150, Math.max(120, max || 0))] },
+  newton: { label: t("N 前後は正=後ろへ・左右は正=左へ"), range: (u, min, max) => { const a = Math.max(1000, Math.abs(min || 0), Math.abs(max || 0)); return [-a, a]; } },
   load:  { label: t("% 前後は正=後ろが沈む・左右は正=左が沈む"), range: (u, min, max) => { const a = Math.min(100, Math.max(20, Math.abs(min || 0), Math.abs(max || 0))); return [-a, a]; } },
   grade: { label: t("勾配 % 正=上り"), range: (u, min, max) => { const a = Math.max(5, Math.abs(min || 0), Math.abs(max || 0)); return [-a, a]; } },
   // 標高: 上下はコース(選んだレース。全体なら記録)の最低〜最高で固定する(Graphs.elevRange。app.js が決める)
@@ -80,27 +90,27 @@ const HEIGHT_NAMES = { s: t("小"), m: t("中"), l: t("大") };
 
 const PRESETS = {
   p4: { name: t("4段(今までの形)"), lanes: [
-    { h: "l", s: ["speed", "contact", "jump"] }, { h: "m", s: ["accel", "brake"] }, { h: "m", s: ["steer"] }, { h: "s", s: ["gear"] }] },
+    { h: "l", s: ["speed", "contact", "jump"] }, { h: "m", s: ["accel", "brake", "handbrake"] }, { h: "m", s: ["steer"] }, { h: "s", s: ["gear"] }] },
   p3: { name: t("3段"), lanes: [
-    { h: "l", s: ["speed", "gear", "contact", "jump"] }, { h: "s", s: ["accel", "brake"] }, { h: "s", s: ["steer"] }] },
+    { h: "l", s: ["speed", "gear", "contact", "jump"] }, { h: "s", s: ["accel", "brake", "handbrake"] }, { h: "s", s: ["steer"] }] },
   p2: { name: t("2段"), lanes: [
-    { h: "l", s: ["speed", "gear", "contact", "jump"] }, { h: "m", s: ["accel", "brake", "steer"] }] },
+    { h: "l", s: ["speed", "gear", "contact", "jump"] }, { h: "m", s: ["accel", "brake", "handbrake", "steer"] }] },
   p6: { name: t("詳細"), lanes: [
-    { h: "l", s: ["speed", "gear", "contact", "jump"] }, { h: "s", s: ["accel", "brake"] }, { h: "m", s: ["steer", "turn", "counter"] },
-    { h: "s", s: ["slipF", "slipR"] }, { h: "s", s: ["balance"] }, { h: "s", s: ["surface"] }, { h: "s", s: ["elev"] }] },
+    { h: "l", s: ["speed", "gear", "contact", "jump"] }, { h: "s", s: ["accel", "brake", "handbrake"] }, { h: "m", s: ["steer", "turn", "counter"] },
+    { h: "s", s: ["slipF", "slipR", "frictionF", "frictionR"] }, { h: "s", s: ["balance"] }, { h: "s", s: ["surface"] }, { h: "s", s: ["elev"] }] },
   // G(力がかかった)と荷重(車が沈んだ)を同じ段に重ね、荷重が遅れて乗る・戻るのを見る
   pLoad: { name: t("荷重移動"), lanes: [
-    { h: "m", s: ["speed", "gear", "contact", "jump"] }, { h: "s", s: ["accel", "brake"] }, { h: "m", s: ["gLong", "loadLong"] }, { h: "m", s: ["gLat", "loadLat"] }, { h: "s", s: ["steer", "counter"] }] },
+    { h: "m", s: ["speed", "gear", "contact", "jump"] }, { h: "s", s: ["accel", "brake", "handbrake"] }, { h: "m", s: ["gLong", "loadLong", "loadLongN"] }, { h: "m", s: ["gLat", "loadLat", "loadLatN"] }, { h: "s", s: ["steer", "counter"] }] },
 };
 // 性能モードの段の組み合わせ(見える化のプリセットとは別に覚える)
 const PERF_PRESETS = {
   // ギアは回転数の段に重ねると最適な範囲の破線と紛れるので、細い段に分ける
   perf: { name: t("性能(標準)"), lanes: [
-    { h: "l", s: ["rpm", "optRpm", "optRpmHi"] }, { h: "s", s: ["gear"] }, { h: "m", s: ["gain", "shift"] }, { h: "s", s: ["accel", "brake"] }, { h: "s", s: ["slipF", "slipR"] }, { h: "s", s: ["balance", "counter"] }] },
+    { h: "l", s: ["rpm", "optRpm", "optRpmHi"] }, { h: "s", s: ["gear"] }, { h: "m", s: ["gain", "shift"] }, { h: "s", s: ["accel", "brake", "handbrake"] }, { h: "s", s: ["slipF", "slipR", "frictionF", "frictionR"] }, { h: "s", s: ["balance", "counter"] }] },
   perfSpeed: { name: t("性能(速度つき)"), lanes: [
-    { h: "l", s: ["rpm", "optRpm", "optRpmHi"] }, { h: "s", s: ["gear"] }, { h: "m", s: ["gain", "shift"] }, { h: "s", s: ["speed"] }, { h: "s", s: ["accel", "brake"] }, { h: "s", s: ["slipF", "slipR"] }, { h: "s", s: ["balance", "counter"] }] },
+    { h: "l", s: ["rpm", "optRpm", "optRpmHi"] }, { h: "s", s: ["gear"] }, { h: "m", s: ["gain", "shift"] }, { h: "s", s: ["speed"] }, { h: "s", s: ["accel", "brake", "handbrake"] }, { h: "s", s: ["slipF", "slipR", "frictionF", "frictionR"] }, { h: "s", s: ["balance", "counter"] }] },
   perfLoad: { name: t("性能(荷重移動)"), lanes: [
-    { h: "m", s: ["speed", "gear"] }, { h: "s", s: ["accel", "brake"] }, { h: "m", s: ["gLong", "loadLong"] }, { h: "m", s: ["gLat", "loadLat"] }, { h: "s", s: ["grip"] }, { h: "s", s: ["slipF", "slipR"] }, { h: "s", s: ["balance", "counter"] }] },
+    { h: "m", s: ["speed", "gear"] }, { h: "s", s: ["accel", "brake", "handbrake"] }, { h: "m", s: ["gLong", "loadLong", "loadLongN"] }, { h: "m", s: ["gLat", "loadLat", "loadLatN"] }, { h: "s", s: ["grip"] }, { h: "s", s: ["slipF", "slipR", "frictionF", "frictionR"] }, { h: "s", s: ["balance", "counter"] }] },
 };
 const DEFAULT_PERF_PRESET = "perf";
 

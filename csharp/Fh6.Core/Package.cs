@@ -127,7 +127,11 @@ public sealed class PackageVideo
 /// </summary>
 public sealed record PackageSource(string VideoPath, string Content, ManualSyncPoint? LivePoint, double? ReplayZeroVideoSec, double? ReplayEndVideoSec, double? Fps)
 {
+    /// <summary>テレメトリーを最終の時間軸に振り直して合わせるリプレイ(FH6)</summary>
     public bool IsReplay => Content == VideoAlt.ContentReplay;
+
+    /// <summary>映像がゲームのリプレイか(割り当てた動画の kind)。ACR のリプレイは content が live でも true(作業指示 015)</summary>
+    public bool ReplayVideo { get; init; }
 
     /// <summary>
     /// 割り当てた動画から(foundPath は VideoAlt.Locate で見つけた動画)。リプレイの先頭は、ずらし量(shift_sec)を足した値。
@@ -135,7 +139,10 @@ public sealed record PackageSource(string VideoPath, string Content, ManualSyncP
     /// </summary>
     public static PackageSource FromAlt(VideoAlt alt, string foundPath) =>
         new(foundPath, alt.Content, alt.Sync.Points.LastOrDefault(),
-            alt.Sync.ReplayZeroVideoSec is null ? null : alt.Sync.EffectiveReplayZero, alt.Sync.ReplayEndVideoSec, alt.File.Fps);
+            alt.Sync.ReplayZeroVideoSec is null ? null : alt.Sync.EffectiveReplayZero, alt.Sync.ReplayEndVideoSec, alt.File.Fps)
+        {
+            ReplayVideo = alt.Kind == VideoAlt.KindReplay || alt.Content == VideoAlt.ContentReplay,
+        };
 }
 
 /// <summary>書き出しで動画を作り直した中身(ffmpeg)</summary>
@@ -203,12 +210,6 @@ public static class PackageWriter
     public const string CaptureReplay = "replay";
     public const string SyncReplayRaceTime = "replay_race_time";
 
-    private static readonly string[] Columns = RaceSample.Columns
-        .Concat(RaceSkips.Columns)
-        .Concat(RaceTimeline.Columns)
-        .Concat(new[] { "lap_no" })   // 完走の判定(ゴールで周回数が増えたか)と周回数
-        .Distinct().ToArray();
-
     /// <param name="raceStartRecvTime">書き出すレースの開始の recv_time(RaceSegment.StartRecvTime)</param>
     /// <param name="reencode">作り直すなら ffmpeg の場所と中身。null なら元の画質のまま切り出す</param>
     /// <param name="progress">進み具合(0〜1)。作り直すときの ffmpeg の進みを 0〜0.95 に、Zip を書き終えたら 1</param>
@@ -247,10 +248,18 @@ public static class PackageWriter
 
         var csvPath = Path.Combine(sessionFolder, string.IsNullOrEmpty(meta.Files.TelemetryCsv) ? SessionWriter.CsvName : meta.Files.TelemetryCsv);
         if (!File.Exists(csvPath)) throw new PackageException(Strings.T("テレメトリーのファイルがありません: {file}", ("file", Path.GetFileName(csvPath))));
-        var t = TelemetryTable.Load(csvPath, Columns);
-        var race = RaceSegmentDetector.Detect(t).FirstOrDefault(r => Math.Abs(r.StartRecvTime - raceStartRecvTime) < RaceNames.SameRowSec)
+        // テレメトリーは記録のゲームの読み手で読む(レース・スキップ区間・最終の時間軸・名前はゲームごとの判定。作業指示 015)
+        GameRun run;
+        try
+        {
+            run = GameRuns.Load(csvPath, meta.Game, out var missing)
+                  ?? throw new PackageException(Strings.T("テレメトリーに {column} の列がありません", ("column", missing)));
+        }
+        catch (NotSupportedException ex) { throw new PackageException(ex.Message); }
+        if (!run.CanExportPackage) throw new PackageException(Strings.T("このゲームの記録は、まだパッケージに書き出せません"));
+        var race = run.DetectRaces().FirstOrDefault(r => Math.Abs(r.StartRecvTime - raceStartRecvTime) < RaceNames.SameRowSec)
                    ?? throw new PackageException(Strings.T("指定したレースが記録の中に見つかりません"));
-        var recv = t[TelemetryTable.RecvTime];
+        var recv = run.Table[RunColumns.Time];
 
         VideoTimeMap map;
         RaceTimeline? timeline = null;
@@ -260,7 +269,7 @@ public static class PackageWriter
         {
             // リプレイ: 最終の時間軸を仮想の時刻に振り直す。動画の秒 = 先頭の秒 + レースタイム
             double zero = source.ReplayZeroVideoSec!.Value;
-            timeline = RaceTimeline.Build(t, race);
+            timeline = run.Timeline(race);
             if (timeline.Rows.Count < 2) throw new PackageException(Strings.T("このレースには、リプレイに合わせられる走行がありません"));
             double vstart = recv[timeline.Rows[0]];
             virtualTimes = timeline.Retime(vstart);
@@ -314,7 +323,7 @@ public static class PackageWriter
             if (source != null) newMeta.Video.FileFps = source.Fps;
             newMeta.Video.FileFps ??= VideoDuration.TryReadFrameRate(tmpVideo);   // 古い記録や割り当てた動画には file_fps が無いことがある
             var newMap = VideoTimeMap.Create(newMeta.Video, VideoSyncMethod.StartedEvent, out _)!;
-            var info = BuildInfo(meta, t, race, cut, map, newMap, sourceSession, timeline, virtualTimes, alt: source != null);
+            var info = BuildInfo(meta, run, race, cut, map, newMap, sourceSession, timeline, virtualTimes, alt: source != null, replayVideo: source?.ReplayVideo == true);
             info.Video.Fps = newMeta.Video.FileFps;
             info.Video.Reencoded = reencoded;
             info.Video.Audio = !noAudio;
@@ -442,48 +451,44 @@ public static class PackageWriter
         e.Type is "race_edited" or "course_confirmed" && e.Data?["race_start_recv_time"] is System.Text.Json.Nodes.JsonValue jv
         && jv.TryGetValue<double>(out var t) && Math.Abs(t - raceStart) < RaceNames.SameRowSec;
 
-    private static PackageInfo BuildInfo(SessionMeta meta, TelemetryTable t, RaceSegment race, Mp4Cut.Result cut,
+    private static PackageInfo BuildInfo(SessionMeta meta, GameRun run, RaceSegment race, Mp4Cut.Result cut,
                                          VideoTimeMap map, VideoTimeMap newMap, string sourceSession,
-                                         RaceTimeline? timeline = null, double[]? virtualTimes = null, bool alt = false)
+                                         RaceTimeline? timeline = null, double[]? virtualTimes = null, bool alt = false, bool replayVideo = false)
     {
-        var (car, setup) = RaceNames.Car(meta.Events, race.StartRecvTime);
-        int? Int(string col) => t.Contains(col) && double.IsFinite(t[col][race.StartIndex]) ? (int)t[col][race.StartIndex] : null;
+        var (course, car, setup) = run.Names(meta.Events, race.StartRecvTime);
+        var carInfo = run.PackageCar(race);
+        carInfo.Name = car;
+        carInfo.Setup = setup;
 
-        // リプレイは、やり直し・一時停止を除いた時間軸なのでスキップ区間は無い
-        var skips = timeline != null ? new List<SkipRange>() : RaceSkips.Find(t, new[] { race });
+        // 振り直したリプレイは、やり直し・一時停止を除いた時間軸なのでスキップ区間は無い
+        var skips = timeline != null ? new List<SkipRange>() : run.Skips(new[] { race });
         double raceStart = timeline != null ? virtualTimes![0] : race.StartRecvTime;
-        double raceEnd = timeline != null ? virtualTimes![^1] : t[TelemetryTable.RecvTime][race.FinishIndex];
+        double raceEnd = timeline != null ? virtualTimes![^1] : run.Table[RunColumns.Time][race.FinishIndex];
         double raceSec = raceEnd - raceStart;
         double skipSec = skips.Sum(g => g.Sec);
 
-        double? raceTime = null;
-        // ゴールの行で取る(ゴール直後の断片の行は、リザルト画面の間に進んだ時計の値になっている)
-        if (race.LikelyFinished && t.Contains("cur_race_time") && double.IsFinite(t["cur_race_time"][race.FinishIndex]))
-            raceTime = Math.Round(t["cur_race_time"][race.FinishIndex], 3);
+        // ゴールの行で取る(FH6 のゴール直後の断片の行は、リザルト画面の間に進んだ時計の値になっている)
+        double? raceTime = run.RaceTimeSec(race);
 
         return new PackageInfo
         {
+            Game = run.Game,
             CreatedAt = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
             SourceSession = sourceSession,
             Course = new PackageCourse
             {
-                Name = RaceNames.Course(meta.Events, race.StartRecvTime),
+                Name = course,
                 StartX = Math.Round(race.StartX, 3), StartZ = Math.Round(race.StartZ, 3), StartYaw = Math.Round(race.StartYaw, 5),
             },
-            Car = new PackageCar
-            {
-                Name = car, Setup = setup,
-                Ordinal = Int("car_ordinal"), ClassRaw = Int("car_class"), Pi = Int("car_pi"),
-                DrivetrainRaw = Int("drivetrain"), Cylinders = Int("num_cylinders"),
-            },
+            Car = carInfo,
             Autodrive = meta.Session.Autodrive,
             Assists = meta.Session.Assists,
-            Capture = timeline != null ? CaptureReplay : CaptureLive,
+            Capture = timeline != null || replayVideo ? CaptureReplay : CaptureLive,
             TelemetryRetimed = timeline != null ? true : null,
             Race = new PackageRace
             {
                 StartRecvTime = raceStart, EndRecvTime = raceEnd, Restart = race.Restart,
-                Finished = race.LikelyFinished, FinishedBy = race.FinishedBy, EndReason = race.EndReason, RaceTimeSec = raceTime, Laps = CountLaps(t, race),
+                Finished = race.LikelyFinished, FinishedBy = race.FinishedBy, EndReason = race.EndReason, RaceTimeSec = raceTime, Laps = run.PackageLaps(race),
             },
             Video = new PackageVideo
             {
@@ -504,22 +509,6 @@ public static class PackageWriter
                 }).ToList(),
             },
         };
-    }
-
-    /// <summary>
-    /// 走り終えた周の数。レース中の lap_no(終えた周の数)の一番大きい値。
-    /// 完走で、ゴールで周回数が増えなかったとき(周回レースの最後の周や、周回数が 0 のままのイベント)は、最後の周の分を 1 足す
-    /// </summary>
-    private static int CountLaps(TelemetryTable t, RaceSegment race)
-    {
-        if (!t.Contains("lap_no")) return race.LikelyFinished ? 1 : 0;
-        var lap = t["lap_no"];
-        var on = t["is_race_on"];
-        var pos = t["race_pos"];
-        double max = 0;
-        for (int i = race.StartIndex; i <= race.EndIndex; i++)
-            if (on[i] == 1 && pos[i] >= 1 && double.IsFinite(lap[i])) max = Math.Max(max, lap[i]);
-        return (int)max + (race.LikelyFinished && race.FinishedBy != "lap" ? 1 : 0);
     }
 
     /// <summary>CSV(gzip)の見出しと、recv_time が r0〜r1 の行を、そのままの文字で書く。書いた行の数(見出しを除く)を返す</summary>

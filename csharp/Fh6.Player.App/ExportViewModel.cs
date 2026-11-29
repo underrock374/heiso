@@ -38,6 +38,7 @@ public sealed class ExportViewModel(IShell shell, PlayerSettings settings, Opene
         var s = opened.Session;
         if (s == null || _exporting) return;
         if (s.Package != null) { Toast(error: Strings.T("パッケージから、もう一度パッケージは作れません。元の記録を開いてください")); return; }
+        if (!s.Run.CanExportPackage) { Toast(error: Strings.T("このゲームの記録は、まだパッケージに書き出せません")); return; }
         // 割り当てた動画を表示していれば、その動画を書き出す(レースは割り当てたレース。リプレイの表示ではレースが 1 本だけなので)
         PackageSource? source = null;
         var alt = activeAlt();
@@ -66,7 +67,7 @@ public sealed class ExportViewModel(IShell shell, PlayerSettings settings, Opene
         }
 
         var name = PackageWriter.DefaultFileName(Path.GetFileName(s.Folder), race.Course, race.Car);
-        if (source?.IsReplay == true) name = name[..^PackageInfo.Extension.Length] + "_replay" + PackageInfo.Extension;
+        if (source?.ReplayVideo == true) name = name[..^PackageInfo.Extension.Length] + "_replay" + PackageInfo.Extension;
         if (reencode) name = name[..^PackageInfo.Extension.Length] + "_720p" + PackageInfo.Extension;
         var path = await shell.PickSaveFileAsync(
             reencode ? Strings.T("配布パッケージ(720p)の保存先") : Strings.T("配布パッケージの保存先"),

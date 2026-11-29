@@ -82,6 +82,12 @@ function applyFriction() {
   tdata.loadLong = friction ? friction.loadLong : null;
   tdata.loadLat = friction ? friction.loadLat : null;
   tdata.grip = friction ? friction.grip : null;
+  // 輪ごとの荷重・タイヤの力がある取得元(ACR。作業指示 013)だけ。無ければ null で、段に描かない
+  tdata.loadLongN = friction && friction.loadLongN ? friction.loadLongN : null;
+  tdata.loadLatN = friction && friction.loadLatN ? friction.loadLatN : null;
+  tdata.frictionF = friction && friction.frictionF ? friction.frictionF : null;
+  tdata.frictionR = friction && friction.frictionR ? friction.frictionR : null;
+  if (typeof VideoOverlay !== "undefined") VideoOverlay.refresh();   // 動画に重ねる小さい図も、届いた値で描き直す
 }
 
 /** C# から摩擦円・荷重移動が届いた(レースか幅が変わったとき)。グラフを見ている範囲のまま作り直す */

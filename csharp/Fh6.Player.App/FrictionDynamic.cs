@@ -101,7 +101,7 @@ public static class FrictionDynamic
     /// 前後 sec 秒の三角の重みの平均(SmoothG・SmoothLoad の中身)。has が偽の行は null で、その行から先はまたがない。
     /// 足す順は前の JS と同じ(その行、前へ近い順、後ろへ近い順)。小数の丸めまで同じ値にするため
     /// </summary>
-    private static (double?[] X, double?[] Y) Smooth(double[] t, double[] vx, double[] vy, bool[] has, double sec)
+    internal static (double?[] X, double?[] Y) Smooth(double[] t, double[] vx, double[] vy, bool[] has, double sec)
     {
         int n = t.Length;
         var xs = new double?[n];
@@ -256,15 +256,26 @@ public static class FrictionDynamic
         var loadRings = EstimateRings(rows, excluded, s.Speed, group, load, SaneLoad);
         // グラフでは G と同じ段に重ねるので、向きを G に合わせる: 前後は正 = 後ろが沈む(加速の側)、左右は正 = 左が沈む(右コーナーの側)
         static double?[] Pct(double?[] v) => v.Select(x => x is { } d ? JsRound(-d * 1000) / 10 : (double?)null).ToArray();
+        // 荷重があるとき(ACR): 同じ向きで N。Susp は荷重(静止時の 2 倍 = 1)なので、差に LoadScaleN を掛けると、前後(左右)の軸に移った荷重になる
+        double?[]? Newton(double?[] v) => s.LoadScaleN is double k ? v.Select(x => x is { } d ? Math.Round(-d * k) : (double?)null).ToArray() : null;
+        var tire = TireFriction.Build(s.Tire, s.Speed, rows, excluded);
+        // 摩擦円の図の小さい円: 車全体の点と同じ幅でならした力と荷重、超えた印(作業指示 013 の直し。グラベルで円が震えて追えなかった)
+        var tireView = tire == null ? null : TireFriction.View(s.Tire!, s.T, tire.Rings, sec);
         return new HostFriction(
             Race: race,
             Sec: sec,
             Gg: new FrictionView(g.X, g.Y, ggRings, ScaleMax(ggRings, MinScaleG, DefaultMaxG), CloudRows(rows, excluded, s.Speed, g.X)),
             Load: new FrictionView(load.X, load.Y, loadRings, ScaleMax(loadRings, MinScaleLoad, DefaultMaxLoad), CloudRows(rows, excluded, s.Speed, load.X)),
             BaseWheels: b.Wheels,
-            LoadLong: Pct(load.Y),
-            LoadLat: Pct(load.X),
-            Grip: GripPercent(g, group, s.Surface, ggRings));
+            LoadLong: s.LoadScaleN == null ? Pct(load.Y) : null,
+            LoadLat: s.LoadScaleN == null ? Pct(load.X) : null,
+            Grip: GripPercent(g, group, s.Surface, ggRings),
+            LoadLongN: Newton(load.Y),
+            LoadLatN: Newton(load.X),
+            TireRings: tire?.Rings,
+            FrictionF: tire?.Front,
+            FrictionR: tire?.Rear,
+            Tires: tireView);
     }
 
     /// <summary>JS の Math.hypot と同じ値(2 つの数の hypot は、どちらも sqrt(x² + y²) を正しく丸めた値)</summary>

@@ -26,6 +26,23 @@ public sealed class RecorderOptions
 
     public ObsOptions Obs { get; set; } = new();
 
+    public const string GameAuto = "auto", GameFh6 = "fh6", GameAcr = "acr";
+
+    /// <summary>
+    /// 記録するゲーム: "auto"(Assetto Corsa Rally が動いていれば ACR、そうでなければ FH6 の UDP)/ "fh6" / "acr"。
+    /// docs/spec.md の「他ゲーム対応」、作業指示 011
+    /// </summary>
+    public string Game { get; set; } = GameAuto;
+
+    /// <summary>ACR の共有メモリの名前の頭(確認用に別の名前で動かすとき以外は変えない)</summary>
+    public string AcrSharedMemoryPrefix { get; set; } = AcrLayout.DefaultPrefix;
+
+    /// <summary>ACR のステージに入ったら記録と録画を自動で始め、出たら止める</summary>
+    public bool AcrAutoRecord { get; set; } = true;
+
+    /// <summary>ACR の共有メモリのページを telemetry.raw.gz にも残す(11 分で約 90MB。列を足すときの作り直し用)</summary>
+    public bool SaveAcrRawPages { get; set; }
+
     /// <summary>画面の言語: "auto"(Windows の表示言語が日本語なら日本語、それ以外は英語)/ "ja" / "en"。ログは日本語のまま</summary>
     public string Language { get; set; } = "auto";
 

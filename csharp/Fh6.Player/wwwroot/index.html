@@ -353,7 +353,10 @@
   <section id="player" hidden>
     <div class="top">
       <div class="videoBox">
-        <video id="video" controls preload="auto"></video>
+        <div class="videoWrap">
+          <video id="video" controls preload="auto"></video>
+          <canvas id="videoOverlay" class="videoOverlay" hidden></canvas>
+        </div>
         <div id="raceBar" class="raceBar" hidden title="動画の全体。色の付いた所がレース(選んでいるレースは明るく)、灰色がレースの外。白の印は「◀ 前 / 次 ▶」で止まる所、黄色の線が今。クリック・ドラッグでその位置へ" data-i18n-title></div>
         <p id="videoError" class="videoError" hidden></p>
       </div>
@@ -384,6 +387,13 @@
             <button data-span="20" class="on" data-i18n>20秒</button>
             <button data-span="60" data-i18n>60秒</button>
             <button data-span="0" data-i18n>全体</button>
+          </div>
+          <div class="row">
+            <span class="label" data-i18n>重ねる</span>
+            <button id="overlayBtn" title="動画の上に、アクセル・ブレーキ・舵角・摩擦円(か荷重移動)・速度とギアを重ねて出す。摩擦円か荷重移動かは、コース図の場所で選んでいる方" data-i18n data-i18n-title>データ</button>
+            <select id="overlayPos" title="動画のどこに重ねるか。選び直すと、ドラッグで動かした位置を元に戻す" data-i18n-title>
+              <option value="bl" data-i18n>左下</option><option value="br" data-i18n>右下</option>
+            </select>
           </div>
         </div>
         <div id="mapBox" class="mapBox">
@@ -539,6 +549,7 @@
 <script src="axis.js"></script>
 <script src="mapview.js"></script>
 <script src="videos.js"></script>
+<script src="overlay.js"></script>
 <script src="dialogs.js"></script>
 <script src="sessions.js"></script>
 </body>

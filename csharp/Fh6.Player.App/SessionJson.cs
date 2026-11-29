@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Fh6.Core;
 
 namespace Fh6.Player;
@@ -8,9 +9,25 @@ namespace Fh6.Player;
 // ---- 系列(BuildSeries) ----
 
 public sealed record SessionSeries(
-    double[] T, double?[] Speed, double?[] Accel, double?[] Brake, double?[] Steer, double?[] Gear, double?[] SlipF, double?[] SlipR,
+    double[] T, double?[] Speed, double?[] Accel, double?[] Brake, double?[] Steer, double?[] Gear, double?[]? SlipF, double?[]? SlipR,
     double?[] Balance, int?[] Counter, double?[] Grade, double?[] Elev, double?[] X, double?[] Z, double?[] Turn, double?[] GLong, double?[] GLat,
-    SuspensionSeries Susp, double?[] Rpm, double?[] OptRpm, double?[] OptRpmHi, double?[] Gain, int?[] Full, int?[] PerfCar, PerfData Perf, PerfReadoutSeries Readout, SurfaceSeries Surface, CourseSeries Course, FrictionSeries Friction);
+    SuspensionSeries Susp, double?[] Rpm, double?[] OptRpm, double?[] OptRpmHi, double?[] Gain, int?[] Full, int?[] PerfCar, PerfData Perf, PerfReadoutSeries Readout, SurfaceSeries Surface, CourseSeries Course, FrictionSeries Friction,
+    // サイドブレーキ(%)。取得元に無ければ null で、キーを書かない(FH6 の画面は今のまま)。推定(ACR は後輪のロックからの 0 / 100)なら HandbrakeEstimated が true
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? Handbrake = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HandbrakeEstimated = null,
+    // 輪ごとの荷重があるとき(ACR。作業指示 013): Susp には縮みの代わりに荷重(静止時の 2 倍 = 1)が入り、LoadScaleN はその 1 に当たる荷重(N)。
+    // 読み取り値と荷重移動の N の系列に使う。縮み(FH6)なら null で、キーを書かない
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? LoadScaleN = null,
+    // タイヤごとの力(N。横 = −fy、縦 = fx。WheelLoads.TireForce)と荷重(N)。C# の中だけで使い(TireFriction)、画面へは送らない
+    // (画面はならした値を HostFriction.Tires で受け取る)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Always)] TireSeries? Tire = null);
+
+/// <summary>
+/// タイヤごとの力と荷重(作業指示 013)。輪ごとに力の横(+ = 右)と縦(+ = 加速)と、その輪の荷重(どれも N、整数)。
+/// 摩擦円の図の小さい円は、半径 = 荷重 × その輪の上限(TireFriction の円)= その輪が出せる力の目安、点 = 今の力。浮いている輪・走りでない行は null
+/// </summary>
+public sealed record TireSeries(TireWheel Fl, TireWheel Fr, TireWheel Rl, TireWheel Rr);
+public sealed record TireWheel(double?[] X, double?[] Y, double?[] L);
 
 public sealed record SuspensionSeries(double?[] Fl, double?[] Fr, double?[] Rl, double?[] Rr);
 
@@ -61,7 +78,12 @@ public sealed record RaceMark(
     double T0, double T1, double Tf, bool Restart, bool Finished, string FinishedBy, double EndKmh, string? Course, string? Car, string? Setup,
     RaceDistanceSeries Dist, int[]? ElevRange, bool? Auto, double? AutoLo, double? AutoHi);
 
-public sealed record RaceDistanceSeries(List<int> I, List<double> D, List<int> K, int[] Graph);
+/// <summary>
+/// レースの行の距離軸(LoadedSession.BuildRaceDistance)。Rt は同じ行の、ゲームのレースの時計(秒。RunColumns.RaceTime。無い行は null)。
+/// Total はゴールまでの距離(m。最後まで残った走りで、ゴールした行までの距離。ゴールしていなければ null)。
+/// どちらも、動画に重ねる表示(overlay.js)が、ゲームの画面のタイムと進み具合の代わりに出す(リプレイの映像には出ないことがあるため)
+/// </summary>
+public sealed record RaceDistanceSeries(List<int> I, List<double> D, List<int> K, int[] Graph, List<double?>? Rt = null, double? Total = null);
 
 public sealed record SkipMark(double T0, double T1, string Kind);
 

@@ -54,6 +54,8 @@ public static class PowerAnalysis
 {
     /// <summary>全開とみなすアクセル(0〜255。95%)</summary>
     public const double FullThrottle = 242;
+    /// <summary>全開とみなすアクセル(共通の走りの 0〜1。FullThrottle と同じ境目)</summary>
+    public const double FullThrottleRatio = FullThrottle / 255;
     public const double BinRpm = 250;
     public const int MinBinRows = 20;
     /// <summary>

@@ -24,6 +24,14 @@ public sealed class TelemetryTable
 
     public bool Contains(string name) => _columns.ContainsKey(name);
 
+    /// <summary>列の配列から作る(共通の走りの列を組み立てるとき。配列は写さずにそのまま持つ)</summary>
+    public static TelemetryTable FromColumns(IReadOnlyDictionary<string, double[]> columns, int rows)
+    {
+        foreach (var (name, c) in columns)
+            if (c.Length != rows) throw new ArgumentException($"列 {name} の長さ {c.Length} が行の数 {rows} と違います", nameof(columns));
+        return new TelemetryTable(new Dictionary<string, double[]>(columns), rows);
+    }
+
     public double[] this[string name] =>
         _columns.TryGetValue(name, out var c) ? c : throw new KeyNotFoundException($"列 {name} を読んでいません");
 

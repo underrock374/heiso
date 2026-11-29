@@ -48,6 +48,11 @@ public sealed record ViewSettings
     public bool? GgCloud { get; init; }
     /// <summary>荷重移動・摩擦円をならす幅(前後の秒)</summary>
     public double? LtSmooth { get; init; }
+    /// <summary>動画の上にテレメトリー(ペダル・舵角・摩擦円か荷重移動・速度とギア)を重ねるか。場所は "bl"(左下)/ "br"(右下)</summary>
+    public bool? Overlay { get; init; }
+    public string? OverlayPos { get; init; }
+    /// <summary>重ねる表示をドラッグで動かした位置(部品ごと。無ければ OverlayPos から決めた既定の位置)。場所を選び直すと消す</summary>
+    public OverlayPlaces? OverlayAt { get; init; }
     /// <summary>記録を開いたときの範囲("all" / "race")と横軸("time" / "dist")</summary>
     public string? View { get; init; }
     public string? Axis { get; init; }
@@ -70,6 +75,7 @@ public sealed record ViewSettings
         Contacts = true, Launches = false, AutoStart = false, SkipRedo = false, Method = "StartedEvent", Rate = 1, Span = 20,
         MapPos = "side", MapW = 0, MapH = 0, ViewMode = "vis", MapMode = "2d", MapModePerf = "load", MapColor = "lap",
         Map3dView = "tilt", Map3dExag = "auto", MapFollow = "live", MapZoom = 0, GgTrail = 3, GgCloud = true, LtSmooth = 0.25,
+        Overlay = false, OverlayPos = "bl",
         View = "all", Axis = "time", UnitSpeed = "auto", UnitDist = "auto", UnitElev = "auto", SettingsTab = "graph",
     };
 
@@ -82,6 +88,12 @@ public sealed record ViewSettings
         return node.Deserialize<ViewSettings>(MessageJson.Options)!;
     }
 }
+
+/// <summary>重ねる表示の部品ごとの位置: Box = 下の箱、Map = コース図、Top = 上の時計と距離</summary>
+public sealed record OverlayPlaces(OverlayPoint? Box, OverlayPoint? Map, OverlayPoint? Top);
+
+/// <summary>部品の左上の角。映像が映っている所の幅・高さに対する割合(0〜1。動画の大きさが変わっても同じ所に出るように)</summary>
+public sealed record OverlayPoint(double? X, double? Y);
 
 /// <summary>モード(見える化 vis・性能 perf)ごとのグラフの段の組み合わせ</summary>
 public sealed record GraphLayouts(GraphLayout? Vis, GraphLayout? Perf);

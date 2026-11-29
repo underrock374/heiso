@@ -21,6 +21,7 @@ public sealed partial class VideoViewModel
     {
         var s = Session;
         if (s == null || _job.Current != null) return;
+        if (!s.Run.CanFindReplay) { Toast(error: Strings.T("このゲームの記録では、まだリプレイを自動で探せません。「手動で合わせる」を使ってください")); return; }
         if (s.VideoPath == null) { Toast(error: Strings.T("録画ファイルが見つからないため、リプレイを探せません")); return; }
         var map = VideoTimeMap.Create(s.Meta.Video, _opened.Method, out _);
         if (map == null) { Toast(error: Strings.T("動画との対応が取れないため、リプレイを探せません")); return; }
@@ -31,16 +32,19 @@ public sealed partial class VideoViewModel
             return;
         }
 
-        var recv = s.Table[TelemetryTable.RecvTime];
+        var recv = s.Table[RunColumns.Time];
+        // リプレイが実時間で流れるゲーム(ACR)は、走りとのずれを 1 つの値で合わせる(作業指示 014)。FH6 は最終の時間軸で合わせる
+        bool realTime = s.Run.Replay == ReplayStyle.RealTime;
         var targets = new List<(int Race, RaceTimeline Timeline, double Finish, double? SearchEnd)>();
         for (int k = 0; k < s.Races.Count; k++)
         {
             if (onlyRace is int only && k != only) continue;
             var seg = s.Races[k].Segment;
             if (onlyRace == null && !seg.LikelyFinished) continue;   // リプレイは完走したレースの後にしか見られない
-            var tl = RaceTimeline.Build(s.Table, seg);
+            var tl = s.Run.Timeline(seg);
             if (tl.Rows.Count < 2 || tl.DurationSec < ReplayMinRaceSec) continue;
-            double? end = k + 1 < s.Races.Count ? map.ToVideoSec(s.Races[k + 1].Segment.StartRecvTime) : null;
+            double? end = k + 1 < s.Races.Count ? map.ToVideoSec(s.Races[k + 1].Segment.StartRecvTime)
+                : realTime ? s.Meta.Video.FileDurationSec : null;
             targets.Add((k, tl, map.ToVideoSec(recv[seg.FinishIndex]), end));
         }
         if (targets.Count == 0) { Toast(error: Strings.T("リプレイを探せる完走したレースがありません")); return; }
@@ -50,6 +54,7 @@ public sealed partial class VideoViewModel
         var sw = Stopwatch.StartNew();
         var found = new List<ReplayFoundItem>();
         _lastDetect.Clear();
+        _lastDetectRealTime.Clear();
         try
         {
             for (int i = 0; i < targets.Count; i++)
@@ -69,6 +74,21 @@ public sealed partial class VideoViewModel
                 });
                 PlayerLog.Info($"リプレイを探す: レース {k + 1}、レースタイム {tl.DurationSec:F2} 秒(試行 {tl.Attempts})、ゴール 動画 {finish:F2} 秒、探す終わり {(end is double e ? $"{e:F2} 秒(次のレース)" : "録画の終わり")}");
                 var video = s.VideoPath;
+                if (realTime)
+                {
+                    var seg = s.Races[k].Segment;
+                    var rt = await Task.Run(() => s.Run.FindRealTimeReplay(st.Path, video, map, seg, end, progress, cts.Token));
+                    if (Session != s) return;
+                    _lastDetect[k] = (seg.StartRecvTime, null, tl.DurationSec, finish);
+                    _lastDetectRealTime[k] = rt;
+                    PlayerLog.Info(rt == null ? $"レース {k + 1}: リプレイが見つからない"
+                        : $"レース {k + 1}: リプレイ 動画 {rt.ZeroVideoSec:F3}〜{rt.EndVideoSec:F3} 秒、ずれ {rt.OffsetSec:F3} 秒、{rt.Method}、確度 {rt.Confidence}、暗転の一致 {rt.Matches}");
+                    found.Add(new ReplayFoundItem(
+                        Race: k, Found: rt != null, Zero: rt?.ZeroVideoSec, End: rt?.EndVideoSec, Duration: tl.DurationSec,
+                        Confidence: rt?.Confidence, Corr: null, Lag: null, Warning: null,
+                        Method: rt?.Method, Offset: rt?.OffsetSec, Matches: rt?.Matches));
+                    continue;
+                }
                 var r = await Task.Run(() => ReplayDetector.Detect(st.Path, video, s.Table, tl, finish, progress, cts.Token, end));
                 if (Session != s) return;   // 探している間に別の記録を開いた
                 _lastDetect[k] = (s.Races[k].Segment.StartRecvTime, r, tl.DurationSec, finish);
@@ -76,11 +96,11 @@ public sealed partial class VideoViewModel
                     : $"レース {k + 1}: リプレイ 先頭 {r.ZeroVideoSec:F3} 秒、終わり {r.EndVideoSec:F3} 秒、相関 {r.Corr}、遅れ {r.LagSec}、確度 {r.Confidence}、{r.Warning}");
                 found.Add(new ReplayFoundItem(
                     Race: k, Found: r != null, Zero: r?.ZeroVideoSec, End: r?.EndVideoSec, Duration: tl.DurationSec,
-                    Confidence: r?.Confidence, Corr: r?.Corr, Lag: r?.LagSec, Warning: r?.Warning));
+                    Confidence: r?.Confidence, Corr: r?.Corr, Lag: r?.LagSec, Warning: r?.Warning, Method: r?.Method));
             }
             Job(null);
             PlayerLog.Info($"リプレイを探し終えた: {targets.Count} レース、{sw.Elapsed.TotalSeconds:F1} 秒");
-            _shell.Post(new HostReplayFound(found.ToArray(), onlyRace ?? jsRace, AssignedReplays(s)));
+            _shell.Post(new HostReplayFound(found.ToArray(), onlyRace ?? jsRace, AssignedReplays(s), realTime));
         }
         catch (OperationCanceledException)
         {
@@ -130,9 +150,14 @@ public sealed partial class VideoViewModel
         {
             var map = VideoTimeMap.Create(s.Meta.Video, _opened.Method, out _);
             if (map == null) return;
-            d = (seg.StartRecvTime, null, RaceTimeline.Build(s.Table, seg).DurationSec, map.ToVideoSec(s.Table[TelemetryTable.RecvTime][seg.FinishIndex]));
+            d = (seg.StartRecvTime, null, s.Run.Timeline(seg).DurationSec, map.ToVideoSec(s.Table[RunColumns.Time][seg.FinishIndex]));
         }
         var (startRecv, r, duration, finish) = d;
+        if (s.Run.Replay == ReplayStyle.RealTime)
+        {
+            await AdoptRealTimeReplayAsync(s, race, manual, sec, startRecv, finish);
+            return;
+        }
         var alt = s.Meta.VideoAlt?.FirstOrDefault(a => a.Kind == VideoAlt.KindReplay && Math.Abs(a.RaceStartRecvTime - startRecv) < 0.01)
                   ?? new VideoAlt { Kind = VideoAlt.KindReplay, Content = VideoAlt.ContentReplay, RaceStartRecvTime = startRecv };
         alt.Sync = new VideoAltSync
@@ -154,6 +179,44 @@ public sealed partial class VideoViewModel
             manual || r == null ? Strings.T("リプレイの先頭のコマを出して「いまのコマ = リプレイの先頭」を押すと合います") : Strings.T("リプレイを割り当てました"));
     }
 
+    /// <summary>
+    /// 実時間で流れるリプレイ(ACR。作業指示 014)を割り当てる。ライブの動画と同じ形(content = live、recv_time の点 1 つ)で、
+    /// 点 = 走りのスタートの recv_time ↔ リプレイの中のその瞬間の動画の秒。手動なら、ずれの見当(画面が止まってから少し後にリプレイが始まる)で点を置き、
+    /// 「同期の手動補正」で合わせてもらう
+    /// </summary>
+    private async Task AdoptRealTimeReplayAsync(LoadedSession s, int race, bool manual, double sec, double startRecv, double finishVideoSec)
+    {
+        var map = VideoTimeMap.Create(s.Meta.Video, _opened.Method, out _);
+        if (map == null) return;
+        _lastDetectRealTime.TryGetValue(race, out var r);
+        if (manual) r = null;
+        double startVideo = map.ToVideoSec(startRecv);
+        double offset = r?.OffsetSec ?? finishVideoSec - startVideo + ManualReplayGuessSec + RealTimeReplayLeadSec;
+        var alt = s.Meta.VideoAlt?.FirstOrDefault(a => a.Kind == VideoAlt.KindReplay && Math.Abs(a.RaceStartRecvTime - startRecv) < 0.01)
+                  ?? new VideoAlt { Kind = VideoAlt.KindReplay, RaceStartRecvTime = startRecv };
+        alt.Content = VideoAlt.ContentLive;
+        alt.Sync = new VideoAltSync
+        {
+            Basis = VideoAltSync.BasisRecvTime,
+            Method = r?.Method ?? VideoAltSync.MethodManual,
+            Confidence = r?.Confidence,
+            ReplayZeroVideoSec = r?.ZeroVideoSec,
+            ReplayEndVideoSec = r?.EndVideoSec,
+            Points = [new ManualSyncPoint
+            {
+                RecvTime = startRecv, VideoSec = Math.Round(startVideo + offset, 3),
+                Note = r == null ? "リプレイ(手動で合わせる前の見当)" : $"リプレイ({r.Method}、暗転の一致 {r.Matches})",
+                CreatedAt = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+            }],
+        };
+        if (!await SetAltFileAsync(alt, s.VideoPath!, s.Fps)) return;
+        if (!SaveAlt(alt)) return;
+        PlayerLog.Info($"リプレイを割り当てた: {alt.Id}、レース {race + 1}、{alt.Sync.Method}、ずれ {offset:F3} 秒");
+        await SelectVideoAsync(alt.Id, sec, race, r == null
+            ? Strings.T("「同期の手動補正」で、映像とグラフの同じ瞬間を指して合わせてください")
+            : Strings.T("リプレイを割り当てました"));
+    }
+
     // ---- 別の動画 ----
 
     private static string VideoFilter() =>
@@ -170,7 +233,7 @@ public sealed partial class VideoViewModel
         var alt = new VideoAlt { Kind = VideoAlt.KindExternal, Content = content, RaceStartRecvTime = seg.StartRecvTime };
         if (content == VideoAlt.ContentReplay)
         {
-            var tl = RaceTimeline.Build(s.Table, seg);
+            var tl = s.Run.Timeline(seg);
             alt.Sync = new VideoAltSync
             {
                 Basis = VideoAltSync.BasisRaceTime, Method = VideoAltSync.MethodManual,

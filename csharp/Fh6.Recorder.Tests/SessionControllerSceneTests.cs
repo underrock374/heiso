@@ -53,7 +53,7 @@ public sealed class SessionControllerSceneTests : IAsyncDisposable
         _fake.Scenes.AddRange(new[] { "ゲーム", "画面キャプチャ" });
         _fake.CurrentScene = "画面キャプチャ";   // 撮影のあと戻し忘れた
         var (controller, scene, _) = await Setup();
-        scene.SaveScene("ゲーム");
+        scene.SaveScene("ゲーム", "fh6");
 
         await Record(controller);
 
@@ -92,7 +92,7 @@ public sealed class SessionControllerSceneTests : IAsyncDisposable
     public async Task 選んだシーンが無ければ_今のシーンで録画して理由を残す()
     {
         var (controller, scene, _) = await Setup();
-        scene.SaveScene("消したシーン");
+        scene.SaveScene("消したシーン", "fh6");
 
         await Record(controller);
 
@@ -109,12 +109,26 @@ public sealed class SessionControllerSceneTests : IAsyncDisposable
     public async Task シーンと画質は同じファイルに覚え_片方を変えてももう片方は消えない()
     {
         var (_, scene, quality) = await Setup();
-        scene.SaveScene("ゲーム");
+        scene.SaveScene("ゲーム", "fh6");
         quality.SavePreset("light");
-        Assert.Equal("ゲーム", scene.SelectedScene);
-        scene.SaveScene("");
-        Assert.Null(scene.SelectedScene);
+        Assert.Equal("ゲーム", scene.SelectedScene("fh6"));
+        scene.SaveScene("", "fh6");
+        Assert.Null(scene.SelectedScene("fh6"));
         Assert.Equal("light", quality.SelectedPreset);
+    }
+
+    [Fact]
+    public async Task シーンはゲームごとに覚える()
+    {
+        // ACR は FH6 と画面の大きさが違うので、別のシーン(ゲームキャプチャの大きさを合わせたもの)を選べる(2026-11-28)
+        var (_, scene, _) = await Setup();
+        scene.SaveScene("FH6 のシーン", "fh6");
+        scene.SaveScene("ACR のシーン", "acr");
+        Assert.Equal("FH6 のシーン", scene.SelectedScene("fh6"));
+        Assert.Equal("ACR のシーン", scene.SelectedScene("acr"));
+        scene.SaveScene(null, "acr");
+        Assert.Null(scene.SelectedScene("acr"));
+        Assert.Equal("FH6 のシーン", scene.SelectedScene("fh6"));
     }
 
     [Fact]

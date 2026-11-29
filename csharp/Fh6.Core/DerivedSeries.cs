@@ -57,8 +57,8 @@ public static class DerivedSeries
 
     /// <summary>オーバー / アンダーとカウンターを出す最低速度(m/s。これより遅いと滑り角が揺れる)</summary>
     public const double BalanceMinSpeed = 20 / 3.6;
-    /// <summary>カウンターとみなす最小の操舵(steer は −127〜127)と、車の回る速さ(rad/s。約 5°/s)</summary>
-    public const double CounterMinSteer = 3, CounterMinYawRate = 5 * Math.PI / 180;
+    /// <summary>カウンターとみなす最小の操舵(共通の走りの steer は −1〜1。FH6 の −127〜127 で 3)と、車の回る速さ(rad/s。約 5°/s)</summary>
+    public const double CounterMinSteer = 3.0 / 127, CounterMinYawRate = 5 * Math.PI / 180;
 
     /// <summary>
     /// 前後のバランス: 後輪の滑り角 − 前輪の滑り角(左右の絶対値の平均。`tire_slip_angle_*` は 1.0 が限界)。

@@ -265,6 +265,9 @@ interface ViewSettings {
   ggTrail?: number | null;
   ggCloud?: boolean | null;
   ltSmooth?: number | null;
+  overlay?: boolean | null;
+  overlayPos?: string | null;
+  overlayAt?: OverlayPlaces | null;
   view?: string | null;
   axis?: string | null;
   unitSpeed?: string | null;
@@ -284,6 +287,12 @@ interface ViewAssists {
   shift?: string | null;
 }
 
+interface OverlayPlaces {
+  box?: OverlayPoint | null;
+  map?: OverlayPoint | null;
+  top?: OverlayPoint | null;
+}
+
 interface GraphLayouts {
   vis?: GraphLayout | null;
   perf?: GraphLayout | null;
@@ -296,6 +305,11 @@ interface CustomLanes {
 
 interface SyncFloatState {
   closed?: boolean | null;
+  x?: number | null;
+  y?: number | null;
+}
+
+interface OverlayPoint {
   x?: number | null;
   y?: number | null;
 }
@@ -356,6 +370,7 @@ interface HostSession {
   videos: VideoChoice[];
   activeVideo: string | null;
   alt: AltVideoInfo | null;
+  replayVideo: boolean;
   canAddVideo: boolean;
   hasRecording: boolean;
   videoError: string | null;
@@ -439,6 +454,7 @@ interface HostReplayFound {
   results: ReplayFoundItem[];
   selected: number | null;
   assigned: ReplayAssignedItem[];
+  realTime: boolean;
 }
 
 interface HostVideoMissing {
@@ -468,9 +484,15 @@ interface HostFriction {
   gg: FrictionView;
   load: FrictionView;
   baseWheels: number[] | null;
-  loadLong: (number | null)[];
-  loadLat: (number | null)[];
+  loadLong: (number | null)[] | null;
+  loadLat: (number | null)[] | null;
   grip: (number | null)[];
+  loadLongN: (number | null)[] | null;
+  loadLatN: (number | null)[] | null;
+  tireRings: (number | null)[] | null;
+  frictionF: (number | null)[] | null;
+  frictionR: (number | null)[] | null;
+  tires: TireView | null;
 }
 
 interface HostRaceSelected {
@@ -523,8 +545,8 @@ interface SessionSeries {
   brake: (number | null)[];
   steer: (number | null)[];
   gear: (number | null)[];
-  slipF: (number | null)[];
-  slipR: (number | null)[];
+  slipF: (number | null)[] | null;
+  slipR: (number | null)[] | null;
   balance: (number | null)[];
   counter: (number | null)[];
   grade: (number | null)[];
@@ -546,6 +568,9 @@ interface SessionSeries {
   surface: SurfaceSeries;
   course: CourseSeries;
   friction: FrictionSeries;
+  handbrake: (number | null)[] | null;
+  handbrakeEstimated: boolean | null;
+  loadScaleN: number | null;
 }
 
 interface SessionMarks {
@@ -597,6 +622,9 @@ interface ReplayFoundItem {
   corr: number | null;
   lag: number | null;
   warning: string | null;
+  method: string | null;
+  offset: number | null;
+  matches: number | null;
 }
 
 interface ReplayAssignedItem {
@@ -640,6 +668,14 @@ interface FrictionView {
   rings: FrictionRing[];
   scaleMax: number;
   cloud: number[];
+}
+
+interface TireView {
+  fl: TireWheel;
+  fr: TireWheel;
+  rl: TireWheel;
+  rr: TireWheel;
+  over: (number | null)[];
 }
 
 interface SuspensionSeries {
@@ -808,6 +844,12 @@ interface FrictionRing {
   n: number;
 }
 
+interface TireWheel {
+  x: (number | null)[];
+  y: (number | null)[];
+  l: (number | null)[];
+}
+
 interface PerfCarInfo {
   ordinal: number;
   pi: number;
@@ -834,6 +876,8 @@ interface RaceDistanceSeries {
   d: number[];
   k: number[];
   graph: number[];
+  rt: (number | null)[] | null;
+  total: number | null;
 }
 
 interface MeasureTop {

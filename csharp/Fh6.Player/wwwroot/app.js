@@ -437,10 +437,11 @@ function updatePointer(sec) {
   }
   $("rTime").textContent = axis === "dist" && isFinite(xv) ? `${fmtTime(sec)}${t(" ・ ")}${fmtDist(xv)}` : fmtTime(sec);
   const d = tdata;
+  const i = d ? indexAt(sec) : -1;
+  if (typeof VideoOverlay !== "undefined") VideoOverlay.draw(i);   // 動画に重ねる表示(overlay.js。後で読み込む)
   if (!d) return;
-  const i = indexAt(sec);
   drawMap(i);
-  const v = (col, unit, digits = 0) => (i < 0 || d[col][i] == null ? "-" : `${d[col][i].toFixed(digits)}${unit}`);
+  const v = (col, unit, digits = 0) => (i < 0 || !d[col] || d[col][i] == null ? "-" : `${d[col][i].toFixed(digits)}${unit}`);
   $("rSpeed").textContent = i < 0 ? "-" : Units.fmtSpeed(d.speed[i]);
   $("rGear").textContent = i >= 0 && d.gear[i] == null && d.speed[i] != null ? t("変速中") : v("gear", "");
   if (settings.viewMode === "perf") { showPerfReadout(i); $("pwNote").textContent = PowerChart.note(i); }
@@ -460,9 +461,13 @@ function updatePointer(sec) {
   const signed = (x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}`;
   $("rG").textContent = gi ? `${signed(gi.lon)} / ${signed(gi.lat)} G` : "-";
   const li = FrictionCircle.loadInfo(i), pct = (x) => `${x >= 0 ? "+" : ""}${Math.round(x * 100)}`;
-  $("rLoad").textContent = li ? `${pct(li.front)} / ${pct(li.side)} %` : "-";
-  const wi = FrictionCircle.wheelInfo(i), w100 = (x) => Math.round(x * 100);
-  $("rWheels").textContent = wi ? `${w100(wi.fl)} / ${w100(wi.fr)}・${w100(wi.rl)} / ${w100(wi.rr)} %` : "-";
+  // 輪ごとの荷重がある取得元(ACR)は N(susp には静止時の 2 倍 = 1 の荷重が入っていて、d.loadScaleN がその 1 の N)
+  const kN = d.loadScaleN;
+  const newton = (x) => `${x >= 0 ? "+" : ""}${Math.round(x * kN)}`;
+  $("rLoad").textContent = !li ? "-" : kN ? `${newton(li.front)} / ${newton(li.side)} N` : `${pct(li.front)} / ${pct(li.side)} %`;
+  const wi = FrictionCircle.wheelInfo(i), w100 = (x) => Math.round(x * 100), wN = (x) => Math.round(x * kN);
+  $("rWheels").textContent = !wi ? "-" : kN ? `${wN(wi.fl)} / ${wN(wi.fr)}・${wN(wi.rl)} / ${wN(wi.rr)} N`
+    : `${w100(wi.fl)} / ${w100(wi.fr)}・${w100(wi.rl)} / ${w100(wi.rr)} %`;
   $("rSurface").textContent = i < 0 || !d.surface ? "-" : surfaceText(i);
   $("rGrade").textContent = `${i < 0 || d.grade[i] == null ? "-" : (d.grade[i] > 0 ? "+" : "") + d.grade[i].toFixed(1) + "%"} / ${i < 0 ? "-" : Units.fmtElev(d.elev[i])}`;
 }

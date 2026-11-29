@@ -23,6 +23,14 @@ public sealed class SessionController : IDisposable
 
     private SessionState _state = SessionState.Idle;
     private SessionWriter? _writer;
+    private AcrSessionWriter? _acrWriter;
+    private readonly AcrService? _acr;
+    private readonly AcrAutoSetting _acrAuto;
+    /// <summary>この記録を始めたときの、ACR の共有メモリの更新の数(stats は終わりとの差)</summary>
+    private AcrCounters _acrCountersAtStart;
+    /// <summary>記録中の記録のゲーム(fh6 / acr)と、ACR のステージに入って自動で始めた記録か</summary>
+    private string _game = Fh6Run.GameId;
+    private bool _auto;
     private SessionMeta? _meta;
     private string? _folder;
     private string? _prevRecordDir;
@@ -32,8 +40,10 @@ public sealed class SessionController : IDisposable
     private LastSessionInfo? _last;
 
     public SessionController(RecorderOptions opt, TelemetryService telemetry, ObsClient obs, ObsQualityService quality,
-                             ILogger<SessionController> log, RaceWatcher? race = null, ObsSceneService? scene = null)
+                             ILogger<SessionController> log, RaceWatcher? race = null, ObsSceneService? scene = null, AcrService? acr = null,
+                             AcrAutoSetting? acrAuto = null)
     {
+        _acrAuto = acrAuto ?? new AcrAutoSetting(opt);
         _opt = opt;
         _telemetry = telemetry;
         _obs = obs;
@@ -45,6 +55,48 @@ public sealed class SessionController : IDisposable
         _autosave = new Timer(_ => Autosave(), null, Timeout.Infinite, Timeout.Infinite);
         _telemetry.PacketReceived += OnPacket;
         _obs.RecordStateChanged += OnObsRecordState;
+        _acr = acr;
+        if (acr != null)
+        {
+            acr.Sampled += OnAcrSample;
+            acr.PageCopied += OnAcrPage;
+            acr.StageChanged += OnAcrStage;
+        }
+    }
+
+    /// <summary>
+    /// 次の記録のゲーム: 設定 Game が fh6 / acr ならそれ。auto なら、ACR が動いていれば(共有メモリを読めていれば)ACR、そうでなければ FH6
+    /// </summary>
+    public string NextGame() => _opt.Game switch
+    {
+        RecorderOptions.GameFh6 => Fh6Run.GameId,
+        RecorderOptions.GameAcr => AcrLayout.GameId,
+        _ => _acr?.Available == true ? AcrLayout.GameId : Fh6Run.GameId,
+    };
+
+    /// <summary>記録中か、その記録が ACR のステージに入って自動で始めたものか、そのゲーム</summary>
+    public (bool Running, bool Auto, string Game) Current
+    {
+        get { lock (_lock) return (_state == SessionState.Running, _auto, _game); }
+    }
+
+    private void OnAcrSample(double recv, byte[] physics, byte[] graphics)
+    {
+        lock (_lock) _acrWriter?.WriteRow(recv, physics, graphics);
+    }
+
+    private void OnAcrPage(double recv, AcrPage page, byte[] data)
+    {
+        lock (_lock) _acrWriter?.WritePage(recv, page, data);
+    }
+
+    private void OnAcrStage(double recv, AcrStaticInfo before, AcrStaticInfo after)
+    {
+        lock (_lock)
+        {
+            if (_meta == null || _acrWriter == null) return;
+            _meta.Events.AddRange(AcrStageEvents.Changed(recv, before, after));
+        }
     }
 
     // ---------------------------------------------------------------- packets
@@ -78,7 +130,8 @@ public sealed class SessionController : IDisposable
 
     // ---------------------------------------------------------------- start
 
-    public async Task<(bool Ok, string? Error)> StartAsync(bool video, string? label, string? quality = null)
+    /// <summary>記録を始める。auto は ACR のステージに入って自動で始めたとき(AcrAutoRecorder)</summary>
+    public async Task<(bool Ok, string? Error)> StartAsync(bool video, string? label, string? quality = null, bool auto = false)
     {
         if (!await _op.WaitAsync(0)) return (false, Strings.T("ほかの操作を処理中です"));
         try
@@ -88,8 +141,11 @@ public sealed class SessionController : IDisposable
             _warning = null;
 
             var root = _opt.ResolveOutputDir();
-            // メモがあればフォルダ名にも付ける(日時#メモ)。一覧でどの記録か分かるように
-            var folder = Path.Combine(root, SessionFolderName.Create(DateTime.Now, label));
+            var game = NextGame();
+            bool acr = game == AcrLayout.GameId;
+            // メモがあればフォルダ名にも付ける(日時#メモ)。一覧でどの記録か分かるように。ACR は #ACR(メモがあれば #ACR_メモ)
+            var comment = !acr ? label : string.IsNullOrWhiteSpace(label) ? "ACR" : "ACR_" + label.Trim();
+            var folder = Path.Combine(root, SessionFolderName.Create(DateTime.Now, comment));
             Directory.CreateDirectory(folder);
 
             var now = Clock.Now();
@@ -97,22 +153,34 @@ public sealed class SessionController : IDisposable
             meta.Session.Label = label?.Trim() ?? "";
             meta.Session.StartedAt = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz");
             meta.Session.StartedRecvTime = now;
-            meta.Files.TelemetryRaw = _opt.SaveRawPackets ? SessionWriter.RawName : null;
+            meta.Game = game;
+            bool saveRaw = acr ? _opt.SaveAcrRawPages : _opt.SaveRawPackets;
+            meta.Files.TelemetryRaw = saveRaw ? SessionWriter.RawName : null;
             meta.Video.Requested = video;
 
             lock (_lock)
             {
-                _writer = new SessionWriter(folder, _opt.SaveRawPackets);
+                if (acr)
+                {
+                    _acrWriter = new AcrSessionWriter(folder, saveRaw);
+                    _acrCountersAtStart = _acr?.Counters ?? default;
+                }
+                else _writer = new SessionWriter(folder, saveRaw);
+                _game = game;
+                _auto = auto;
                 _meta = meta;
                 _folder = folder;
-                meta.AddEvent("logging_started");
+                meta.AddEvent("logging_started", auto ? "ACR のステージに入ったので自動で開始" : null);
+                // 記録を始めたときにステージにいれば、そのステージの出来事を書く
+                if (acr && _acr?.Stage is { InStage: true } stage) meta.Events.Add(AcrStageEvents.EnteredEvent(Clock.Now(), stage));
             }
-            // 車両・レース・コースの出来事を、この記録の events に書く
-            _race?.AttachSession(e =>
-            {
-                lock (_lock) if (ReferenceEquals(_meta, meta)) meta.Events.Add(e);
-            }, folder);
-            _log.LogInformation("記録開始: {Folder}", folder);
+            // 車両・レース・コースの出来事を、この記録の events に書く(FH6 だけ。ACR はコースと車の名前がゲームから出る)
+            if (!acr)
+                _race?.AttachSession(e =>
+                {
+                    lock (_lock) if (ReferenceEquals(_meta, meta)) meta.Events.Add(e);
+                }, folder);
+            _log.LogInformation("記録開始: {Folder}({Game}{Auto})", folder, game, auto ? "、自動" : "");
 
             if (video)
             {
@@ -154,6 +222,8 @@ public sealed class SessionController : IDisposable
             {
                 _writer?.Dispose();
                 _writer = null;
+                _acrWriter?.Dispose();
+                _acrWriter = null;
                 _meta = null;
                 _folder = null;
                 _state = SessionState.Idle;
@@ -187,7 +257,7 @@ public sealed class SessionController : IDisposable
         // 録画するシーンに切り替える(切り替えられなくても、今のシーンで録画は続ける)
         if (_scene != null)
         {
-            var sc = await _scene.ApplyAsync();
+            var sc = await _scene.ApplyAsync(meta.Game);
             lock (_lock)
             {
                 meta.Video.Scene = sc;
@@ -385,8 +455,10 @@ public sealed class SessionController : IDisposable
                 SyncCalc.Finalize(meta.Video);
                 meta.AddEvent("logging_stopped");
                 _writer?.Dispose();
-                meta.Stats = _writer?.GetStats();
+                _acrWriter?.Dispose();
+                meta.Stats = Stats();
                 _writer = null;
+                _acrWriter = null;
 
                 meta.Complete = true;
                 meta.Session.EndedAt = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz");
@@ -503,6 +575,9 @@ public sealed class SessionController : IDisposable
         }
     }
 
+    /// <summary>記録中の書き手の stats(lock の中で呼ぶ)</summary>
+    private WriterStats? Stats() => _acrWriter?.GetStats(_acr != null ? _acr.Counters - _acrCountersAtStart : null) ?? _writer?.GetStats();
+
     private void Autosave()
     {
         lock (_lock)
@@ -510,7 +585,7 @@ public sealed class SessionController : IDisposable
             if (_meta == null || _folder == null || _state != SessionState.Running) return;
             try
             {
-                _meta.Stats = _writer?.GetStats();
+                _meta.Stats = Stats();
                 _meta.Save(_folder);
             }
             catch (Exception ex)
@@ -525,6 +600,7 @@ public sealed class SessionController : IDisposable
     public RecorderStatus GetStatus()
     {
         var live = _telemetry.Snapshot();
+        var acrLive = _acr?.Snapshot();
         SessionStatus? session = null;
         lock (_lock)
         {
@@ -535,13 +611,15 @@ public sealed class SessionController : IDisposable
                     Folder: _folder,
                     Label: _meta.Session.Label,
                     ElapsedSec: Math.Round(Clock.Now() - _meta.Session.StartedRecvTime, 1),
-                    Rows: _writer?.RowsWritten ?? 0,
-                    Packets: _writer?.PacketsReceived ?? 0,
+                    Rows: _acrWriter?.RowsWritten ?? _writer?.RowsWritten ?? 0,
+                    Packets: _acrWriter?.RowsWritten ?? _writer?.PacketsReceived ?? 0,
                     Markers: _meta.Markers.Count,
                     VideoRequested: _meta.Video.Requested,
                     VideoActive: _meta.Video.Active,
                     Quality: _meta.Video.Quality?.Preset,
-                    QualityApplied: _meta.Video.Quality?.Applied ?? false);
+                    QualityApplied: _meta.Video.Quality?.Applied ?? false,
+                    Game: _game,
+                    Auto: _auto);
             }
         }
 
@@ -556,7 +634,9 @@ public sealed class SessionController : IDisposable
             Quality: BuildQualityStatus(),
             Scene: BuildSceneStatus(),
             OutputDir: _opt.ResolveOutputDir(),
-            SpeedText: live.SpeedKmh is double kmh ? DisplayUnits.SpeedText(kmh, _opt.ResolveSpeedUnit()) : null);
+            SpeedText: (acrLive?.SpeedKmh ?? live.SpeedKmh) is double kmh ? DisplayUnits.SpeedText(kmh, _opt.ResolveSpeedUnit()) : null,
+            Acr: acrLive,
+            AcrAutoRecord: _acrAuto.Enabled);
     }
 
     private QualityStatus BuildQualityStatus()
@@ -575,7 +655,9 @@ public sealed class SessionController : IDisposable
     {
         if (_scene == null) return null;
         _scene.RefreshScenesIfStale();
-        return new SceneStatus(_scene.SelectedScene, _scene.CurrentScene, _scene.KnownScenes);
+        string game;
+        lock (_lock) game = _state != SessionState.Idle ? _game : NextGame();
+        return new SceneStatus(game, _scene.SelectedScene(game), _scene.CurrentScene, _scene.KnownScenes);
     }
 
     public bool IsActive => _state != SessionState.Idle;

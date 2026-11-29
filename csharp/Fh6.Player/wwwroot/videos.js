@@ -22,6 +22,7 @@ $("nextFrame").onclick = () => frameStep(1);
 // 切り替え・割り当て・同期の保存は C# で。切り替えたら、C# が同じ瞬間の位置を "restore" で返す
 
 let altInfo = null;        // 表示している割り当てた動画(録画なら null)
+let replayVideo = false;   // 表示している映像がゲームのリプレイか(割り当てたリプレイか、リプレイを書き出したパッケージ。C# が決める)
 let canAddVideo = false;   // 動画を割り当てられる記録か(パッケージでなく、記録を終えたもの)
 let hasRecording = false;
 let replayRace = null;     // 自動判別を頼んだレース(記録の中の番号)
@@ -30,6 +31,7 @@ const selectedRaceIndex = () => raceSel;
 
 function fillVideos(m) {
   altInfo = m.alt || null;
+  replayVideo = !!m.replayVideo;
   canAddVideo = !!m.canAddVideo;
   hasRecording = !!m.hasRecording;
   const sel = $("videoSel");
@@ -47,15 +49,17 @@ function fillVideos(m) {
 function showAlt() {
   const a = altInfo;
   $("altBox").hidden = !a;
-  $("msClear").hidden = !!(a && a.content === "replay");   // リプレイは「探し直す」で戻す
+  $("msClear").hidden = !!(a && (a.content === "replay" || a.kind === "replay"));   // リプレイ(録画の中のものと、別のリプレイの動画)は「探し直す」で戻す
   if (!a) return;
   const replay = a.content === "replay";
   $("aKind").textContent = a.kind === "replay" ? t("録画の中のリプレイ") : replay ? t("別の動画(リプレイ)") : t("別の動画(ライブ走行)");
   $("aSync").textContent = a.method === "auto_black_motion" ? t("自動(黒い画面と動き)・確度 高(相関 {corr})", { corr: (a.corr ?? 0).toFixed(2) })
     : a.method === "auto_black" ? t("自動(黒い画面だけ)・確度 低。ゴールの瞬間で確かめてください")
+    : a.method === "auto_loading_black" ? t("自動(Loading とリスポーンの暗転)・確度 高")
+    : a.method === "auto_loading" ? t("自動(Loading だけ)・確度 低。ゴールの瞬間で確かめてください")
     : replay ? t("手動(先頭 {sec})", { sec: a.zero == null ? "-" : fmtTime(a.zero) })
     : a.points ? t("手動({n} 点)", { n: a.points }) : t("まだ合わせていません(「同期の手動補正」で合わせてください)");
-  $("aSync").classList.toggle("warn", a.method === "auto_black" || (!replay && !a.points));
+  $("aSync").classList.toggle("warn", a.method === "auto_black" || a.method === "auto_loading" || (!replay && !a.points));
   $("aReplayRow").hidden = !replay;
   $("aRedetect").hidden = a.kind !== "replay";
   // 先頭とゴールの両方があれば、間隔とレースタイムの差で検算
@@ -228,7 +232,13 @@ function onReplayFound(m) {
     head.textContent = races[r.race] ? raceLabel(races[r.race], r.race) : t("{n} レース目", { n: r.race + 1 });
     const text = document.createElement("div");
     text.className = "rfText";
-    text.textContent = r.found
+    text.textContent = r.found && r.offset != null
+      // 実時間で流れるリプレイ(ACR): 走りとのずれは 1 つの値
+      ? t("リプレイを見つけました: 動画の {zero} から {end} まで(走りとのずれ {offset} 秒)。確度: {conf}", {
+        zero: fmtTime(r.zero), end: fmtTime(r.end), offset: r.offset.toFixed(2),
+        conf: r.confidence === "high" ? t("高(リスポーンの暗転 {n} か所で一致)", { n: r.matches ?? 0 }) : t("低(切り替えた後、ゴールの瞬間で確かめてください)"),
+      })
+      : r.found
       ? t("リプレイを見つけました: 動画の {zero} から {end} まで(レースタイム {len} 秒)。確度: {conf}", {
         zero: fmtTime(r.zero), end: fmtTime(r.end), len: r.duration.toFixed(2),
         conf: r.confidence === "high" ? t("高(動きの相関 {corr})", { corr: (r.corr ?? 0).toFixed(2) }) : t("低(切り替えた後、ゴールの瞬間で確かめてください)"),
@@ -279,7 +289,9 @@ function onReplayFound(m) {
   if (!list.some((r) => r.found)) {
     const p = document.createElement("p");
     p.className = "muted";
-    p.textContent = t("どのレースの後にも、リプレイの終わりの黒い画面が見つかりませんでした。手動で合わせることはできます。");
+    p.textContent = m.realTime
+      ? t("どの走りの後にも、Loading で区切られたリプレイが見つかりませんでした。リプレイまで録画したか確かめてください。手動で合わせることはできます。")
+      : t("どのレースの後にも、リプレイの終わりの黒い画面が見つかりませんでした。手動で合わせることはできます。");
     box.append(p);
   }
   $("rfManual").hidden = replayRace == null;

@@ -17,6 +17,7 @@ interface QualityRequest {
 /** 画面 → C#(POST の本文) */
 interface SceneRequest {
   scene?: string | null;
+  game?: string | null;
 }
 
 /** 画面 → C#(POST の本文) */
@@ -70,6 +71,8 @@ interface RecorderStatus {
   scene: SceneStatus | null;
   outputDir: string;
   speedText: string | null;
+  acr: AcrLiveStatus | null;
+  acrAutoRecord: boolean;
 }
 
 interface LiveSnapshot {
@@ -107,6 +110,8 @@ interface SessionStatus {
   videoActive: boolean;
   quality: string | null;
   qualityApplied: boolean;
+  game: string;
+  auto: boolean;
 }
 
 interface LastSessionInfo {
@@ -142,9 +147,20 @@ interface QualityStatus {
 }
 
 interface SceneStatus {
+  game: string;
   selected: string | null;
   current: string | null;
   scenes: string[] | null;
+}
+
+interface AcrLiveStatus {
+  available: boolean;
+  state: string;
+  hz: number;
+  physicsHz: number;
+  track: string | null;
+  car: string | null;
+  speedKmh: number | null;
 }
 
 interface ForwardInfo {
@@ -284,6 +300,23 @@ interface SetupRef {
 /** /api/marker の答え */
 interface MarkerResult {
   count: number;
+}
+
+/** /api/pedals の答え */
+interface PedalTraceStatus {
+  last: number;
+  now: number;
+  windowSec: number;
+  brakeNow: number | null;
+  accelNow: number | null;
+  samples: PedalSample[];
+}
+
+interface PedalSample {
+  seq: number;
+  time: number;
+  brake: number | null;
+  accel: number | null;
 }
 
 /** /api/connect-info の答え */

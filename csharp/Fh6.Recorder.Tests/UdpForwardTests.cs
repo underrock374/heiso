@@ -52,6 +52,8 @@ public sealed class UdpForwardTests
             var r2 = await target.ReceiveAsync(cts.Token);
             Assert.Equal(packet, r1.Buffer);
             Assert.Equal(shortPacket, r2.Buffer);
+            // 送り直しは数えるより先なので、送り先が受け取った直後はまだ数え終わっていないことがある。数え終わるまで待つ
+            for (int i = 0; i < 100 && !(telemetry.ForwardedPackets == 2 && telemetry.TotalPackets == 2 && telemetry.BadSizePackets == 1); i++) await Task.Delay(20);
             Assert.Equal(2, telemetry.ForwardedPackets);
             Assert.Equal(1, telemetry.TotalPackets - telemetry.BadSizePackets);   // 記録の側でも受けている
 

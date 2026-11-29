@@ -17,6 +17,7 @@ public sealed class ApiTypesTests
             g.Root(t, "画面 → C#(POST の本文)", optional: true);
         g.Root(typeof(RecorderStatus), "/api/status の答え(操作の POST の多くも、これを返す)");
         g.Root(typeof(MarkerResult), "/api/marker の答え");
+        g.Root(typeof(PedalTraceStatus), "/api/pedals の答え");
         g.Root(typeof(ConnectInfo), "/api/connect-info の答え");
         g.Root(typeof(ApiError), "うまくいかなかったときの答え(4xx)");
         g.Root(typeof(Fh6.Core.I18nData), "画面の言語の辞書(window.HEISO_I18N。型は Fh6.Core の Strings.cs)");

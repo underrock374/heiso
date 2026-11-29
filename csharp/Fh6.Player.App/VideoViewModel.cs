@@ -28,6 +28,8 @@ public sealed partial class VideoViewModel
 
     /// <summary>リプレイを見つけられなかったとき、手動で合わせる最初の位置(ゴールの何秒後)</summary>
     private const double ManualReplayGuessSec = 20;
+    /// <summary>実時間で流れるリプレイ(ACR)は、スタートの約 30 秒前の待ちから始まる。手動で割り当てるときのずれの見当に足す</summary>
+    private const double RealTimeReplayLeadSec = 30;
 
     private readonly IShell _shell;
     private readonly PlayerSettings _settings;
@@ -55,6 +57,8 @@ public sealed partial class VideoViewModel
 
     /// <summary>直前の自動判別の結果(レースの番号ごと。「採用」「手動で合わせる」で使う)</summary>
     private readonly Dictionary<int, (double StartRecvTime, ReplayDetector.Result? Result, double DurationSec, double FinishVideoSec)> _lastDetect = new();
+    /// <summary>実時間で流れるリプレイ(ACR)の、最後に探した結果(レースごと。見つからなければ null)</summary>
+    private readonly Dictionary<int, RealTimeReplay?> _lastDetectRealTime = new();
 
     public VideoViewModel(IShell shell, PlayerSettings settings, OpenedSessionViewModel opened, SettingsViewModel prefs, JobSlot job)
     {
@@ -91,6 +95,7 @@ public sealed partial class VideoViewModel
         _replay = null;
         _replayKey = null;
         _lastDetect.Clear();
+        _lastDetectRealTime.Clear();
         _openStart = false;
         _openAltDir = null;
         OpenRemembered();
@@ -267,6 +272,10 @@ public sealed partial class VideoViewModel
             Videos: VideoList(),
             ActiveVideo: view.Alt?.Id,
             Alt: AltInfo(view),
+            // 映像がリプレイか: 割り当てた動画ならその種類、パッケージの動画なら package.json の capture(パッケージには video_alt が入らない)
+            ReplayVideo: view.Alt is { } va
+                ? va.Kind == VideoAlt.KindReplay || va.Content == VideoAlt.ContentReplay
+                : s.Package?.Capture == PackageWriter.CaptureReplay,
             CanAddVideo: s.Package == null && s.Meta.Complete,
             HasRecording: s.VideoPath != null,
             VideoError: view.VideoPath == null ? Strings.T("録画ファイルが見つかりません(テレメトリーだけ表示します)") : null,
@@ -452,9 +461,9 @@ public sealed partial class VideoViewModel
         else
         {
             var seg = s.Races[srcRace].Segment;
-            var tl = RaceTimeline.Build(s.Table, seg);
+            var tl = s.Run.Timeline(seg);
             if (tl.Rows.Count == 0) return (Lead(to, race), race);
-            var recvCol = s.Table[TelemetryTable.RecvTime];
+            var recvCol = s.Table[RunColumns.Time];
             if (x < tl.RaceTime[0]) outRecv = recvCol[tl.Rows[0]] + (x - tl.RaceTime[0]);
             else
             {
@@ -486,7 +495,7 @@ public sealed partial class VideoViewModel
     private static double? RaceTimeAt(LoadedSession s, int race, double recv)
     {
         var seg = s.Races[race].Segment;
-        var recvCol = s.Table[TelemetryTable.RecvTime];
+        var recvCol = s.Table[RunColumns.Time];
         if (recv < seg.StartRecvTime) return recv - seg.StartRecvTime;
         if (recv > recvCol[seg.FinishIndex] + 1) return null;
         int best = -1;
@@ -496,8 +505,8 @@ public sealed partial class VideoViewModel
             double d = Math.Abs(recvCol[i] - recv);
             if (d < bestD) { bestD = d; best = i; }
         }
-        if (best < 0 || bestD > 0.5 || s.Table["is_race_on"][best] != 1) return null;
-        double rt = s.Table["cur_race_time"][best];
+        if (best < 0 || bestD > 0.5 || s.Table[RunColumns.Driving][best] != 1) return null;
+        double rt = s.Table[RunColumns.RaceTime][best];
         return double.IsFinite(rt) ? rt + (recv - recvCol[best]) : null;
     }
 

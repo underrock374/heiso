@@ -9,31 +9,17 @@ public sealed class UserFacingException(string message) : Exception(message);
 /// <summary>開いたセッション。session.json とグラフに使う列、開くときに一度だけ計算する値を持つ</summary>
 public sealed class LoadedSession
 {
-    private static readonly string[] Wheels = { "fl", "fr", "rl", "rr" };
-
-    private static readonly string[] Columns =
-        new[]
-        {
-            TelemetryTable.RecvTime, "timestamp_ms", "is_race_on", "speed", "accel", "brake", "steer", "gear",
-            "race_pos", "position_x", "position_y", "position_z", "acceleration_x", "acceleration_z", "angular_velocity_y",
-            "lap_no", "cur_lap", "dist_traveled", "yaw", "current_engine_rpm", "power",
-        }
-        .Concat(Wheels.Select(w => "norm_suspension_travel_" + w))
-        .Concat(Wheels.Select(w => "tire_combined_slip_" + w))
-        .Concat(Wheels.Select(w => "surface_rumble_" + w))
-        .Concat(Wheels.Select(w => "wheel_on_rumble_strip_" + w))
-        .Concat(Wheels.Select(w => "wheel_in_puddle_" + w))
-        .Concat(Wheels.Select(w => "tire_slip_ratio_" + w))   // ギア比(ホイールスピンの行を除く)
-        .Concat(Wheels.Select(w => "tire_slip_angle_" + w))   // オーバー / アンダー
-        .Union(RaceSample.Columns)
-        .Union(RaceTimeline.Columns)
-        .Union(ReplayDetector.Columns)   // リプレイの自動判別の検算(角速度)
-        .ToArray();
+    private static readonly string[] Wheels = RunColumns.Wheels;
 
     public required string Folder { get; init; }
     /// <summary>session.json。手動補正を保存したら読み直して差し替える</summary>
     public required SessionMeta Meta { get; set; }
-    public required TelemetryTable Table { get; init; }
+
+    /// <summary>共通の走り(ゲームごとの読み手が作ったもの。docs/spec.md「他ゲーム対応」)</summary>
+    public required GameRun Run { get; init; }
+
+    /// <summary>共通の列(RunColumns)。行は記録の行と同じ並び</summary>
+    public TelemetryTable Table => Run.Table;
     public string? VideoPath { get; init; }
 
     /// <summary>配布パッケージを展開したフォルダなら、その package.json。普通の記録なら null</summary>
@@ -60,16 +46,16 @@ public sealed class LoadedSession
         if (Package != null || IsReplay) return;
         Races = Races.Select(r =>
         {
-            var (car, setup) = RaceNames.Car(Meta.Events, r.Segment.StartRecvTime);
-            return (r.Segment, RaceNames.Course(Meta.Events, r.Segment.StartRecvTime), car, setup);
+            var (course, car, setup) = Run.Names(Meta.Events, r.Segment.StartRecvTime);
+            return (r.Segment, course, car, setup);
         }).ToList();
     }
 
     /// <summary>レース開始の行の車両の組(車種 ID が無ければ null)</summary>
     public CarSignature? RaceCar(RaceSegment r)
     {
-        var s = RaceSample.FromTable(Table, r.StartIndex);
-        return s.Car.Ordinal > 0 ? s.Car : null;
+        var car = Run.CarAt(r.StartIndex);
+        return car is { Ordinal: > 0 } c ? c : null;
     }
 
     /// <summary>記録アプリの保存先(このセッションフォルダの 1 つ上。アーカイブの中なら、その上。登録ファイルと受け渡し用のファイルがある)</summary>
@@ -139,16 +125,20 @@ public sealed class LoadedSession
         if (!File.Exists(csv))
             throw new UserFacingException(Strings.T("テレメトリーのファイルがありません: {file}", ("file", Path.GetFileName(csv))));
 
-        var t = TelemetryTable.Load(csv, Columns);
-        foreach (var c in Columns)
-            if (!t.Contains(c)) throw new UserFacingException(Strings.T("テレメトリーに {column} の列がありません", ("column", c)));
+        GameRun? run;
+        string? missing;
+        // 記録のゲーム: パッケージは package.json の game、普通の記録は session.json の game(無ければ FH6)
+        try { run = GameRuns.Load(csv, package?.Game ?? meta.Game, out missing); }
+        catch (NotSupportedException ex) { throw new UserFacingException(ex.Message); }
+        if (run == null)
+            throw new UserFacingException(Strings.T("テレメトリーに {column} の列がありません", ("column", missing)));
 
         var video = meta.FindVideo(folder);
-        return Build(folder, meta, package, t, video, meta.Video.FileFps ?? (video != null ? VideoDuration.TryReadFrameRate(video) : null),
-            table => package != null ? PackageRaces(table, package) : RaceSegmentDetector.Detect(table).Select(r =>
+        return Build(folder, meta, package, run, video, meta.Video.FileFps ?? (video != null ? VideoDuration.TryReadFrameRate(video) : null),
+            r0 => package != null ? PackageRaces(r0.Table, package) : r0.DetectRaces().Select(r =>
             {
-                var (car, setup) = RaceNames.Car(meta.Events, r.StartRecvTime);
-                return (r, RaceNames.Course(meta.Events, r.StartRecvTime), car, setup);
+                var (course, car, setup) = r0.Names(meta.Events, r.StartRecvTime);
+                return (r, course, car, setup);
             }).ToList());
     }
 
@@ -160,32 +150,36 @@ public sealed class LoadedSession
     public LoadedSession ForReplay(int raceIndex, string? videoPath, double? fps)
     {
         var (seg, course, car, setup) = Races[raceIndex];
-        var timeline = RaceTimeline.Build(Table, seg);
+        var timeline = Run.Timeline(seg);
         if (timeline.Rows.Count < 2) throw new UserFacingException(Strings.T("このレースには、リプレイに合わせられる走行がありません"));
-        double start = Table[TelemetryTable.RecvTime][timeline.Rows[0]];
-        var vt = timeline.VirtualTable(Table, start);
-        var recv = vt[TelemetryTable.RecvTime];
-        int last = vt.RowCount - 1;
+        double start = Table[RunColumns.Time][timeline.Rows[0]];
+        var vrun = Run.Retimed(timeline, start);
+        var recv = vrun.Table[RunColumns.Time];
+        int last = vrun.RowCount - 1;
         var race = seg with
         {
             StartIndex = 0, EndIndex = last, FinishIndex = last, StartRecvTime = recv[0], EndRecvTime = recv[last],
-            EndSpeedKmh = Math.Round(vt["speed"][last] * 3.6, 1),
+            EndSpeedKmh = Math.Round(vrun.Table[RunColumns.Speed][last] * 3.6, 1),
         };
-        return Build(Folder, Meta, Package, vt, videoPath, fps, _ => new() { (race, course, car, setup) }, isReplay: true, timeline, start);
+        return Build(Folder, Meta, Package, vrun, videoPath, fps, _ => new() { (race, course, car, setup) }, isReplay: true, timeline, start);
     }
 
     /// <summary>全開のシフトアップと、リミッターに張り付いている行(Power が変わったら作り直す)</summary>
-    private static (List<ShiftEvent> Shifts, bool[] Bounce) ShiftsOf(TelemetryTable t, List<int> raceRows, double[] ts, List<(PowerProfile Profile, List<int> Rows)> power)
+    private static (List<ShiftEvent> Shifts, bool[] Bounce) ShiftsOf(GameRun run, List<int> raceRows, double[] ts, List<(PowerProfile Profile, List<int> Rows)> power)
     {
         var profileOf = new Dictionary<int, PowerProfile>();
         foreach (var (p, rows) in power) foreach (int i in rows) profileOf[i] = p;
-        var shifts = PowerAnalysis.Upshifts(raceRows, ts, t["gear"], t["current_engine_rpm"], t["accel"], t["power"],
-            (i, g, rpm) => profileOf.TryGetValue(i, out var p) ? p.Gain(g, rpm) : null);
-        // リミッターに張り付いている行と、変速の前に張り付いていた時間
-        var bounce = PowerAnalysis.LimiterBounce(raceRows, t.RowCount, ts, t["gear"], t["current_engine_rpm"], t["accel"], t["power"],
-            i => profileOf.TryGetValue(i, out var p) ? p.LimiterRpm : null);
-        shifts = shifts.Select(s => s with { LimiterMs = PowerAnalysis.TimeAtLimiterMs(raceRows, s.Index, ts, t["gear"], bounce) }).ToList();
-        return (shifts, bounce);
+        return run.Shifts(raceRows, ts, i => profileOf.TryGetValue(i, out var p) ? p : null);
+    }
+
+    /// <summary>判定の時刻(受信時刻の ms)。timestamp_ms は 60fps 近くでは約 32ms 刻みで、同じ値が続くため</summary>
+    private static double[] TimesMs(TelemetryTable t) => t[RunColumns.Time].Select(r => r * 1000).ToArray();
+
+    /// <summary>走りの行を時刻の順に(性能モードと計測モード)</summary>
+    private static List<int> DrivingRows(TelemetryTable t, double[] ts)
+    {
+        var on = t[RunColumns.Driving];
+        return Enumerable.Range(0, t.RowCount).Where(i => on[i] == 1 && double.IsFinite(ts[i])).OrderBy(i => ts[i]).ToList();
     }
 
     /// <summary>この記録の車のプロファイル(UpdateProfiles で読み書きしたもの。リプレイの仮想セッションに渡すため)</summary>
@@ -220,52 +214,41 @@ public sealed class LoadedSession
             changed = true;
         }
         if (!changed) return;
-        var ts = Table[TelemetryTable.RecvTime].Select(r => r * 1000).ToArray();
-        var on = Table["is_race_on"];
-        var raceRows = Enumerable.Range(0, Table.RowCount).Where(i => on[i] == 1 && double.IsFinite(ts[i])).OrderBy(i => ts[i]).ToList();
-        (Shifts, LimiterBounce) = ShiftsOf(Table, raceRows, ts, Power);
+        var ts = TimesMs(Table);
+        (Shifts, LimiterBounce) = ShiftsOf(Run, DrivingRows(Table, ts), ts, Power);
     }
 
-    private static LoadedSession Build(string folder, SessionMeta meta, PackageInfo? package, TelemetryTable t, string? video, double? fps,
-        Func<TelemetryTable, List<(RaceSegment, string?, string?, string?)>> races, bool isReplay = false, RaceTimeline? timeline = null, double virtualStart = 0)
+    private static LoadedSession Build(string folder, SessionMeta meta, PackageInfo? package, GameRun run, string? video, double? fps,
+        Func<GameRun, List<(RaceSegment, string?, string?, string?)>> races, bool isReplay = false, RaceTimeline? timeline = null, double virtualStart = 0)
     {
-        // 判定の時刻は受信時刻(ms)。timestamp_ms は 60fps 近くでは約 32ms 刻みで、同じ値が続くため
-        var ts = t[TelemetryTable.RecvTime].Select(r => r * 1000).ToArray();
-        var on = t["is_race_on"];
-        var extended = AirDetector.AllWheelsExtended(on, t["norm_suspension_travel_fl"], t["norm_suspension_travel_fr"],
-                                                     t["norm_suspension_travel_rl"], t["norm_suspension_travel_rr"]);
-        var (segment, distance) = TrackDistance.Compute(on, t["position_x"], t["position_z"]);
-        var slip = Enumerable.Range(0, t.RowCount).Select(i => Math.Max(
-            (t["tire_combined_slip_fl"][i] + t["tire_combined_slip_fr"][i]) / 2,
-            (t["tire_combined_slip_rl"][i] + t["tire_combined_slip_rr"][i]) / 2)).ToArray();
+        var t = run.Table;
+        var ts = TimesMs(t);
+        var on = t[RunColumns.Driving];
+        var (segment, distance) = TrackDistance.Compute(on, t[RunColumns.X], t[RunColumns.Z]);
 
-        // 性能モード: 車ごとのパワーカーブとギア比、全開のシフトアップ(is_race_on の行を時刻の順に)
-        var raceRows = Enumerable.Range(0, t.RowCount).Where(i => on[i] == 1 && double.IsFinite(ts[i])).OrderBy(i => ts[i]).ToList();
-        var power = PowerAnalysis.Profiles(raceRows, i => ((int)t["car_ordinal"][i], (int)t["car_pi"][i]), ts,
-            t["current_engine_rpm"], t["power"], t["accel"], t["gear"], t["speed"], Wheels.Select(w => t["tire_slip_ratio_" + w]).ToArray());
-        var (shifts, bounce) = ShiftsOf(t, raceRows, ts, power);
+        // 性能モード: 車ごとのパワーカーブとギア比、全開のシフトアップ(走りの行を時刻の順に。出力が無い取得元では空)
+        var raceRows = DrivingRows(t, ts);
+        var power = run.PowerProfiles(raceRows, ts);
+        var (shifts, bounce) = ShiftsOf(run, raceRows, ts, power);
 
-        var starts = StartDetector.Detect(ts, on, t["speed"], t["race_pos"], t["position_x"], t["position_z"], t["dist_traveled"]);
-        // リプレイは先頭の行(レースタイム 0)がスタート。前に停止区間が無いので、止まっていた時間が短いと見つからない
-        // (リプレイを書き出したパッケージも同じ。テレメトリーは最終の時間軸だけ)
-        if ((isReplay || package?.Capture == PackageWriter.CaptureReplay) && !starts.Any(x => x.Kind == StartKind.Race && x.Index < 60))
-            starts.Insert(0, new StartEvent(0, StartKind.Race));
+        // スタート・周・接触・ジャンプ・路面の逸脱はゲームごとの判定。
+        // リプレイは先頭の行(レースタイム 0)がスタート(テレメトリーを最終の時間軸に振り直したパッケージも同じ。
+        // ACR のリプレイのパッケージは映像がリプレイでもテレメトリーは録ったままなので、capture でなく telemetry_retimed で見る。作業指示 015)
+        var d = run.Detect(startsAtFirstRow: isReplay || package?.TelemetryRetimed == true);
         return new LoadedSession
         {
-            Folder = folder, Meta = meta, Table = t, VideoPath = video, Package = package, Fps = fps,
+            Folder = folder, Meta = meta, Run = run, VideoPath = video, Package = package, Fps = fps,
             IsReplay = isReplay, Timeline = timeline, VirtualStart = virtualStart,
-            Starts = starts,
-            Races = races(t),
-            Laps = LapDetector.Detect(ts, on, t["race_pos"], t["lap_no"], t["cur_lap"], t["dist_traveled"],
-                                      t["position_x"], t["position_z"], t["yaw"], starts),
-            Contacts = ContactDetector.Detect(ts, on, t["speed"], t["acceleration_x"], t["acceleration_z"], extended),
-            Jumps = AirDetector.Detect(ts, extended, t["speed"], t["position_y"]),
-            Extended = extended,
-            Excursions = SurfaceExcursionDetector.Detect(ts, on, t["speed"], extended,
-                Wheels.Select(w => t["surface_rumble_" + w]).ToArray(), Wheels.Select(w => t["wheel_on_rumble_strip_" + w]).ToArray(), slip),
+            Starts = d.Starts,
+            Races = races(run),
+            Laps = d.Laps,
+            Contacts = d.Contacts,
+            Jumps = d.Jumps,
+            Extended = d.Airborne,
+            Excursions = d.Excursions,
             Power = power, Shifts = shifts, LimiterBounce = bounce,
-            Grade = DerivedSeries.Grade(segment, distance, t["position_y"]),
-            Turn = DerivedSeries.TurnCurvature(on, t["angular_velocity_y"], t["speed"]),
+            Grade = DerivedSeries.Grade(segment, distance, t[RunColumns.Y]),
+            Turn = DerivedSeries.TurnCurvature(on, t[RunColumns.YawRate], t[RunColumns.Speed]),
         };
     }
 
@@ -276,14 +259,14 @@ public sealed class LoadedSession
     private static List<(RaceSegment, string?, string?, string?)> PackageRaces(TelemetryTable t, PackageInfo p)
     {
         const double Eps = 1e-4;
-        var recv = t[TelemetryTable.RecvTime];
+        var recv = t[RunColumns.Time];
         int start = Array.FindIndex(recv, r => r >= p.Race.StartRecvTime - Eps);
         int end = Array.FindLastIndex(recv, r => r <= p.Race.EndRecvTime + Eps);
         if (start < 0 || end <= start) return new();
         var seg = new RaceSegment
         {
             StartIndex = start, EndIndex = end, FinishIndex = end, StartRecvTime = recv[start], EndRecvTime = recv[end],
-            Restart = p.Race.Restart, EndReason = p.Race.EndReason, EndSpeedKmh = Math.Round(t["speed"][end] * 3.6, 1),
+            Restart = p.Race.Restart, EndReason = p.Race.EndReason, EndSpeedKmh = Math.Round(t[RunColumns.Speed][end] * 3.6, 1),
             LikelyFinished = p.Race.Finished, FinishedBy = p.Race.FinishedBy, StartX = p.Course.StartX, StartZ = p.Course.StartZ, StartYaw = p.Course.StartYaw,
         };
         return new() { (seg, p.Course.Name, p.Car.Name, p.Car.Setup) };
@@ -291,14 +274,14 @@ public sealed class LoadedSession
 
     /// <summary>
     /// グラフ用の系列。横軸 t は動画の秒(変換は VideoTimeMap だけで行い、JS では計算しない)。
-    /// is_race_on == 0 の行と gear == 11(変速動作中)は null にして線を切る。
+    /// 走りでない行と、変速の途中(ギアが NaN)は null にして線を切る。取得元に無い値(RunCapabilities)の系列は null。
     /// 路面は車輪ごとの数値: 0〜5 = SurfaceKind、6 = 空中。+8 = 縁石、+16 = 水たまり。停止区間は null
     /// </summary>
     public SessionSeries BuildSeries(VideoTimeMap map)
     {
         var T = Table;
-        var recv = T[TelemetryTable.RecvTime];
-        var on = T["is_race_on"];
+        var recv = T[RunColumns.Time];
+        var on = T[RunColumns.Driving];
 
         // recv_time の順が崩れた行があっても、横軸は昇順にする(変換は単調増加なので、recv_time の順 = 動画の秒の順)
         var idx = SeriesRows();
@@ -309,59 +292,82 @@ public sealed class LoadedSession
             double v = value(i);
             return on[i] == 0 || !double.IsFinite(v) ? (double?)null : Math.Round(v * scale, digits);
         }).ToArray();
-        double[] C(string name) => T[name];
+        // 取得元に無い列は NaN として読む(系列は null になる)
+        var none = new double[T.RowCount];
+        Array.Fill(none, double.NaN);
+        double[] C(string name) => T.Contains(name) ? T[name] : none;
         double Avg(string a, string b, int i) => (C(a)[i] + C(b)[i]) / 2;
 
         int?[] Surface(string w) => idx.Select(i =>
         {
             if (on[i] == 0) return (int?)null;
-            int code = Extended[i] ? 6 : (int)DerivedSeries.ClassifySurface(C("surface_rumble_" + w)[i]);
-            if (C("wheel_on_rumble_strip_" + w)[i] != 0) code += 8;
-            if (C("wheel_in_puddle_" + w)[i] != 0) code += 16;
+            if (!Run.Capabilities.Surface) return Extended[i] ? 6 : (int)SurfaceKind.Unknown;
+            double kind = C(RunColumns.Surface(w))[i];
+            int code = Extended[i] ? 6 : double.IsFinite(kind) ? (int)kind : (int)SurfaceKind.Unknown;
+            if (C(RunColumns.RumbleStrip(w))[i] != 0) code += 8;
+            if (C(RunColumns.Puddle(w))[i] != 0) code += 16;
             return code;
         }).ToArray();
 
-        double?[] x = Col(i => C("position_x")[i], 1, 1), z = Col(i => C("position_z")[i], 1, 1);
+        double?[] x = Col(i => C(RunColumns.X)[i], 1, 1), z = Col(i => C(RunColumns.Z)[i], 1, 1);
+        var caps = Run.Capabilities;
+        // 輪ごとの荷重があり、縮みが無い(ACR): 静止時の 1 輪の荷重(作業指示 013)
+        double? staticN = caps.WheelLoad && !caps.Suspension ? WheelLoads.StaticWheelN(T) : null;
+        TireWheel? Tire(string w)
+        {
+            if (!caps.TireForce) return null;
+            var load = C(RunColumns.WheelLoad(w));
+            var force = idx.Select(i => on[i] == 0 ? (double.NaN, double.NaN)
+                : WheelLoads.TireForce(C(RunColumns.TireForceLong(w))[i], C(RunColumns.TireForceLat(w))[i], load[i])).ToArray();
+            static double? R(double v) => double.IsFinite(v) ? Math.Round(v) : null;
+            return new TireWheel(force.Select(u => R(u.Item1)).ToArray(), force.Select(u => R(u.Item2)).ToArray(),
+                idx.Select((i, k) => double.IsFinite(force[k].Item1) ? R(load[i]) : null).ToArray());
+        }
         var surface = new SurfaceSeries(Fl: Surface("fl"), Fr: Surface("fr"), Rl: Surface("rl"), Rr: Surface("rr"));
         var series = new SessionSeries(
             T: t,
-            Speed: Col(i => C("speed")[i], 3.6, 1),
-            Accel: Col(i => C("accel")[i], 100.0 / 255, 1),
-            Brake: Col(i => C("brake")[i], 100.0 / 255, 1),
-            Steer: Col(i => C("steer")[i], 100.0 / 127, 1),
-            Gear: Col(i => C("gear")[i] == 11 ? double.NaN : C("gear")[i], 1, 0),
-            SlipF: Col(i => Avg("tire_combined_slip_fl", "tire_combined_slip_fr", i), 1, 2),
-            SlipR: Col(i => Avg("tire_combined_slip_rl", "tire_combined_slip_rr", i), 1, 2),
+            Speed: Col(i => C(RunColumns.Speed)[i], 3.6, 1),
+            Accel: Col(i => C(RunColumns.Throttle)[i], 100, 1),
+            Brake: Col(i => C(RunColumns.Brake)[i], 100, 1),
+            Steer: Col(i => C(RunColumns.Steer)[i], 100, 1),
+            Gear: Col(i => C(RunColumns.Gear)[i], 1, 0),
+            // 限界に対するスリップが無い取得元(ACR)は null(画面の段に描かない。代わりにタイヤの摩擦 %。作業指示 013)
+            SlipF: caps.LimitSlip ? Col(i => Avg(RunColumns.LimitSlip("fl"), RunColumns.LimitSlip("fr"), i), 1, 2) : null,
+            SlipR: caps.LimitSlip ? Col(i => Avg(RunColumns.LimitSlip("rl"), RunColumns.LimitSlip("rr"), i), 1, 2) : null,
             // オーバー / アンダー(後輪 − 前輪の滑り角。正 = オーバー)とカウンター(1 = ハンドルと車の回る向きが逆)。遅いときは出さない
-            Balance: Col(i => C("speed")[i] > DerivedSeries.BalanceMinSpeed
-                ? DerivedSeries.SlipBalance(C("tire_slip_angle_fl")[i], C("tire_slip_angle_fr")[i], C("tire_slip_angle_rl")[i], C("tire_slip_angle_rr")[i])
+            Balance: Col(i => C(RunColumns.Speed)[i] > DerivedSeries.BalanceMinSpeed
+                ? DerivedSeries.SlipBalance(C(RunColumns.SlipAngle("fl"))[i], C(RunColumns.SlipAngle("fr"))[i], C(RunColumns.SlipAngle("rl"))[i], C(RunColumns.SlipAngle("rr"))[i])
                 : double.NaN, 1, 2),
-            Counter: idx.Select(i => on[i] != 0 && DerivedSeries.IsCounterSteer(C("steer")[i], C("angular_velocity_y")[i], C("speed")[i]) ? 1 : (int?)null).ToArray(),
+            Counter: idx.Select(i => on[i] != 0 && DerivedSeries.IsCounterSteer(C(RunColumns.Steer)[i], C(RunColumns.YawRate)[i], C(RunColumns.Speed)[i]) ? 1 : (int?)null).ToArray(),
             Grade: Col(i => Grade[i], 1, 1),
             Elev: ElevSeries(idx),
             // コース図用(x = 東、z = 北。m)
             X: x,
             Z: z,
             Turn: Col(i => Turn[i], 1, 2),
-            // 車体座標の加速度を G にしたもの(摩擦円と、グラフの「前後G」「横G」)。FH6 のデータ出力は x = 右、z = 前(Forza 共通の約束)。
-            // 前後は + = 加速、横は + = 右。軸の向きは実機のデータで確かめること(docs/telemetry-field-notes.md「加速度の軸」)
-            GLong: Col(i => C("acceleration_z")[i], 1 / 9.80665, 2),
-            GLat: Col(i => C("acceleration_x")[i], 1 / 9.80665, 2),
+            // 車体の向きの加速度(G。摩擦円と、グラフの「前後G」「横G」)。前後は + = 加速、横は + = 右(共通の走りの約束。換算は読み手)
+            GLong: Col(i => C(RunColumns.GLong)[i], 1, 2),
+            GLat: Col(i => C(RunColumns.GLat)[i], 1, 2),
             // サスペンションの縮み(0 = 伸び切り、1 = 縮み切り)。荷重移動の図(前後・左右の縮みの差)に使う
-            Susp: new SuspensionSeries(
-                Fl: Col(i => C("norm_suspension_travel_fl")[i], 1, 3), Fr: Col(i => C("norm_suspension_travel_fr")[i], 1, 3),
-                Rl: Col(i => C("norm_suspension_travel_rl")[i], 1, 3), Rr: Col(i => C("norm_suspension_travel_rr")[i], 1, 3)),
+            // 縮みが無く荷重があれば(ACR)、荷重を静止時の 2 倍 = 1 にして入れる(WheelLoads)
+            Susp: staticN is double sn
+                ? new SuspensionSeries(
+                    Fl: Col(i => WheelLoads.Normalized(C(RunColumns.WheelLoad("fl"))[i], sn), 1, 3), Fr: Col(i => WheelLoads.Normalized(C(RunColumns.WheelLoad("fr"))[i], sn), 1, 3),
+                    Rl: Col(i => WheelLoads.Normalized(C(RunColumns.WheelLoad("rl"))[i], sn), 1, 3), Rr: Col(i => WheelLoads.Normalized(C(RunColumns.WheelLoad("rr"))[i], sn), 1, 3))
+                : new SuspensionSeries(
+                    Fl: Col(i => C(RunColumns.Suspension("fl"))[i], 1, 3), Fr: Col(i => C(RunColumns.Suspension("fr"))[i], 1, 3),
+                    Rl: Col(i => C(RunColumns.Suspension("rl"))[i], 1, 3), Rr: Col(i => C(RunColumns.Suspension("rr"))[i], 1, 3)),
             // 性能モード(docs/spec.md「性能モード」): 回転数、今のギアの最適な変速回転数、今すぐ変速した場合の得失(全開の行だけ。%)、
             // 車の番号(perf.cars の位置。性能を出せない行は null)
-            Rpm: Col(i => C("current_engine_rpm")[i], 1, 0),
+            Rpm: Col(i => C(RunColumns.Rpm)[i], 1, 0),
             // 最適な範囲(得失が ±3% 以内)の下と上。出力が平らな車では広く、リミッターまで引っ張る方が得なギアではリミッターの手前
             OptRpm: Col(i => RangeAt(i) is { } x ? x.Lo : double.NaN, 1, 0),
             OptRpmHi: Col(i => RangeAt(i) is { } x ? x.Hi : double.NaN, 1, 0),
             // リミッターに張り付いている間は、回転数がリミッターの下まで上下しても「早い」にしない(負を 0 に)
-            Gain: Col(i => C("accel")[i] >= PowerAnalysis.FullThrottle && C("gear")[i] != 11 && ProfileAt(i)?.Gain((int)C("gear")[i], C("current_engine_rpm")[i]) is double g
+            Gain: Col(i => IsFull(C(RunColumns.Throttle)[i]) && double.IsFinite(C(RunColumns.Gear)[i]) && ProfileAt(i)?.Gain((int)C(RunColumns.Gear)[i], C(RunColumns.Rpm)[i]) is double g
                 ? (LimiterBounce[i] && g < 0 ? 0 : g) : double.NaN, 1, 1),
             // 全開か(1 / 0。アクセルの無い行は null)。得失の段の灰色の帯、パワーカーブの今の点、読み取り値の「全開でない」に使う
-            Full: idx.Select(i => on[i] == 0 || !double.IsFinite(C("accel")[i]) ? (int?)null : C("accel")[i] >= PowerAnalysis.FullThrottle ? 1 : 0).ToArray(),
+            Full: idx.Select(i => on[i] == 0 || !double.IsFinite(C(RunColumns.Throttle)[i]) ? (int?)null : IsFull(C(RunColumns.Throttle)[i]) ? 1 : 0).ToArray(),
             PerfCar: idx.Select(i => on[i] == 1 && _carOfRow.TryGetValue(i, out var k) ? k : (int?)null).ToArray(),
             Perf: new PerfData(
                 Cars: Power.Select(x => new PerfCarInfo(
@@ -372,7 +378,7 @@ public sealed class LoadedSession
                     Source: PowerSources.TryGetValue((x.Profile.Ordinal, x.Profile.Pi), out var src) ? src : null,
                     Limiter: x.Profile.LimiterRpm,
                     // この記録で使ったギア(全開でなくても)。次のギアの比が無いとき、「上のギアを使っていない」か「行が足りない」かを分ける
-                    Gears: x.Rows.Select(i => C("gear")[i]).Where(g => g >= 1 && g <= 10).Distinct().OrderBy(g => g).Select(g => (int)g).ToArray(),
+                    Gears: x.Rows.Select(i => C(RunColumns.Gear)[i]).Where(g => g >= 1 && g <= 10).Distinct().OrderBy(g => g).Select(g => (int)g).ToArray(),
                     Range: (x.Profile.OptimalRange ?? new Dictionary<int, (double Lo, double Hi)>()).ToDictionary(kv => kv.Key.ToString(), kv => new[] { kv.Value.Lo, kv.Value.Hi }),
                     Ratios: x.Profile.Ratios.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value),
                     Opt: x.Profile.OptimalRpm.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value))).ToArray()),
@@ -382,11 +388,20 @@ public sealed class LoadedSession
             // コース図の線(路面の色のもとになる分類と、線を切る行)
             Course: new CourseSeries(Surface: CourseLine.SurfaceKinds(surface), Breaks: CourseLine.BreakRows(x, z)));
         // 性能モードの読み取り値は、出来た系列の値(画面が見るのと同じ丸めた値)から出す
+        var hb = Run.Capabilities.Handbrake;
         return series with
         {
+            // サイドブレーキ(作業指示 012。0〜100% の折れ線。ACR は推定の 0 / 100)
+            Handbrake = hb == HandbrakeSource.None ? null : Col(i => C(RunColumns.Handbrake)[i], 100, 1),
+            HandbrakeEstimated = hb == HandbrakeSource.None ? null : hb == HandbrakeSource.Estimated,
             Readout = PerfReadout.Build(series),
             // 摩擦円・荷重移動の、ならしの幅とレースの選び方によらない値
-            Friction = new FrictionSeries(Group: FrictionStatic.SurfaceGroups(series.Surface), Wheels: FrictionStatic.WheelBars(series.T, series.Susp)),
+            // 路面の種類が無い取得元(ACR)は、走りの行を全部 1 つの路面(0)にまとめる(円はステージ全体で 1 つ。作業指示 013)
+            Friction = new FrictionSeries(
+                Group: caps.Surface ? FrictionStatic.SurfaceGroups(series.Surface) : FrictionStatic.OneGroup(series.Surface),
+                Wheels: FrictionStatic.WheelBars(series.T, series.Susp)),
+            LoadScaleN = staticN is double s2 ? Math.Round(2 * s2, 1) : null,
+            Tire = caps.TireForce ? new TireSeries(Tire("fl")!, Tire("fr")!, Tire("rl")!, Tire("rr")!) : null,
         };
     }
 
@@ -400,16 +415,19 @@ public sealed class LoadedSession
     /// <summary>行 i の、今のギアの最適な範囲(無ければ null)</summary>
     private (double Lo, double Hi)? RangeAt(int i)
     {
-        double g = Table["gear"][i];
-        return g != 11 && ProfileAt(i)?.OptimalRange is { } r && r.TryGetValue((int)g, out var x) ? x : null;
+        double g = Table[RunColumns.Gear][i];
+        return double.IsFinite(g) && ProfileAt(i)?.OptimalRange is { } r && r.TryGetValue((int)g, out var x) ? x : null;
     }
+
+    /// <summary>全開か(アクセルは共通の走りの 0〜1)</summary>
+    private static bool IsFull(double throttle) => throttle >= PowerAnalysis.FullThrottleRatio;
 
     private PowerProfile? ProfileAt(int i) => _carOfRow.TryGetValue(i, out var k) ? Power[k].Profile : null;
 
     /// <summary>スタート・接触・着地・ジャンプ。時刻 t は動画の秒</summary>
     public SessionMarks BuildMarks(VideoTimeMap map)
     {
-        var recv = Table[TelemetryTable.RecvTime];
+        var recv = Table[RunColumns.Time];
         double T(int i) => Math.Round(map.ToVideoSec(recv[i]), 3);
         var pos = SeriesPositions();
         var elev = ElevSeries(SeriesRows());
@@ -445,8 +463,8 @@ public sealed class LoadedSession
                 AutoLo: AutoOf(r.Segment)?.Lo, AutoHi: AutoOf(r.Segment)?.Hi)).ToArray(),
             // 再生時に飛ばせる区間。kind = "redo": やり直し区間(リワインド・チェックポイント逃しで捨てた走りの始まりから、戻った先で走り直すまで)、
             // "pause": 一時停止(フォトモード・ポーズメニュー。経過時間が止まった停止区間)
-            // (計算は Fh6.Core の RaceSkips。配布パッケージの package.json と同じ)
-            Skips: (IsReplay ? new List<SkipRange>() : RaceSkips.Find(Table, Races.Select(r => r.Segment))).Select(g => new SkipMark(
+            // (計算はゲームごとの読み手。FH6 は Fh6.Core の RaceSkips で、配布パッケージの package.json と同じ)
+            Skips: (IsReplay ? new List<SkipRange>() : Run.Skips(Races.Select(r => r.Segment))).Select(g => new SkipMark(
                 T0: Math.Round(map.ToVideoSec(g.FromRecvTime), 3), T1: Math.Round(map.ToVideoSec(g.ToRecvTime), 3), Kind: g.Kind)).ToArray(),
             Laps: Laps.Select(l => new LapMark(T: T(l.Index), Lap: l.Lap, Prev: l.PrevLapSec, Finish: l.IsFinish, ByPosition: !l.FromLapCounter)).ToArray(),
             // 全開のシフトアップ。verdict: early / ok / late(得失を出せなければ null)
@@ -472,10 +490,13 @@ public sealed class LoadedSession
     /// </summary>
     private RaceDistanceSeries BuildRaceDistance(RaceSegment seg, int[] pos)
     {
-        var (dist, kept) = RaceDistance.Compute(Table["is_race_on"], Table["position_x"], Table["position_z"], seg.StartIndex, seg.EndIndex);
+        var (dist, kept) = RaceDistance.Compute(Table[RunColumns.Driving], Table[RunColumns.X], Table[RunColumns.Z], seg.StartIndex, seg.EndIndex);
+        var clock = Table.Contains(RunColumns.RaceTime) ? Table[RunColumns.RaceTime] : null;
         var i = new List<int>();
         var d = new List<double>();
         var k = new List<int>();
+        var rt = new List<double?>();
+        double total = double.NaN;   // ゴールした行までの、最後まで残った走りの距離の最大
         for (int j = 0; j < dist.Length; j++)
         {
             int p = pos[seg.StartIndex + j];
@@ -483,8 +504,12 @@ public sealed class LoadedSession
             i.Add(p);
             d.Add(Math.Round(dist[j], 1));
             k.Add(kept[j] ? 1 : 0);
+            double c = clock == null ? double.NaN : clock[seg.StartIndex + j];
+            rt.Add(double.IsFinite(c) ? Math.Round(c, 3) : null);
+            if (kept[j] && seg.StartIndex + j <= seg.FinishIndex && !(dist[j] <= total)) total = dist[j];
         }
-        return new RaceDistanceSeries(I: i, D: d, K: k, Graph: DistanceAxis.GraphRows(d, k));
+        return new RaceDistanceSeries(I: i, D: d, K: k, Graph: DistanceAxis.GraphRows(d, k), Rt: rt,
+            Total: seg.LikelyFinished && double.IsFinite(total) ? Math.Round(total, 1) : null);
     }
 
     // ---- 計測モード(docs/spec.md「計測モード」): 車のプロファイル ----
@@ -508,8 +533,7 @@ public sealed class LoadedSession
         bool readOnly = Package?.TelemetryRetimed == true;
 
         var T = Table;
-        var ts = T[TelemetryTable.RecvTime].Select(r => r * 1000).ToArray();
-        var on = T["is_race_on"];
+        var ts = TimesMs(T);
         // G の度数に入れない行: 空中、接触の前後 0.3 秒、着地の後 0.5 秒(摩擦円の円の推定と同じ)
         var exclude = (bool[])Extended.Clone();
         void Mark(double fromMs, double toMs)
@@ -521,10 +545,9 @@ public sealed class LoadedSession
         foreach (var j in Jumps) Mark(ts[j.StartIndex], ts[j.EndIndex] + 500);
 
         var groups = new Dictionary<(CarSignature Car, RaceSegment? Race), List<int>>();
-        foreach (int i in Enumerable.Range(0, T.RowCount).Where(i => on[i] == 1 && double.IsFinite(ts[i])).OrderBy(i => ts[i]))
+        foreach (int i in DrivingRows(T, ts))
         {
-            var car = RaceSample.FromTable(T, i).Car;
-            if (car.Ordinal <= 0) continue;
+            if (Run.CarAt(i) is not { Ordinal: > 0 } car) continue;
             var race = Races.Select(r => r.Segment).FirstOrDefault(s => i >= s.StartIndex && i <= s.EndIndex);
             var key = (car, race);
             if (!groups.TryGetValue(key, out var list)) groups[key] = list = new();
@@ -548,7 +571,7 @@ public sealed class LoadedSession
                     if (AssistKey.Of(old.Assists) != AssistKey.Of(assists) || old.Assists?.Shift != assists?.Shift) { old.Assists = assists; changed = true; }
                     continue;
                 }
-                var part = ProfilePartBuilder.Build(T, rows, ts, exclude);
+                if (Run.ProfilePart(rows, ts, exclude) is not { } part) continue;
                 part.Folder = folder;
                 part.RaceStartRecvTime = start;
                 part.Course = race == null ? null : Races.First(r => r.Segment == race).Course;
@@ -633,15 +656,15 @@ public sealed class LoadedSession
     /// <summary>系列に入れる行の番号(recv_time のある行を recv_time の順に。同じ時刻なら行の順)</summary>
     private int[] SeriesRows()
     {
-        var recv = Table[TelemetryTable.RecvTime];
+        var recv = Table[RunColumns.Time];
         return Enumerable.Range(0, Table.RowCount).Where(i => double.IsFinite(recv[i])).OrderBy(i => recv[i]).ToArray();
     }
 
     /// <summary>系列の標高(m、小数 1 桁)。走行中でない行は null</summary>
     private double?[] ElevSeries(int[] idx)
     {
-        var on = Table["is_race_on"];
-        var y = Table["position_y"];
+        var on = Table[RunColumns.Driving];
+        var y = Table[RunColumns.Y];
         return idx.Select(i => on[i] == 0 || !double.IsFinite(y[i]) ? (double?)null : Math.Round(y[i], 1)).ToArray();
     }
 

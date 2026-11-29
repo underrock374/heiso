@@ -101,8 +101,12 @@ public static class RecorderFiles
 public sealed class RecorderPrefs
 {
     public string Quality { get; set; } = QualityPresets.Obs;
-    /// <summary>録画するシーン(ObsSceneService)。null なら OBS で今選んでいるシーンのまま</summary>
+    /// <summary>録画するシーン(ObsSceneService)。null なら OBS で今選んでいるシーンのまま。FH6 の記録のとき</summary>
     public string? Scene { get; set; }
+    /// <summary>Assetto Corsa Rally の記録のときに録画するシーン。null なら OBS で今選んでいるシーンのまま(2026-11-28)</summary>
+    public string? AcrScene { get; set; }
+    /// <summary>ACR のステージで自動で記録するか(画面のスイッチ)。null なら設定 AcrAutoRecord</summary>
+    public bool? AcrAutoRecord { get; set; }
 }
 
 /// <summary>録画の前に使っていた OBS のプロファイル(録画の後に戻す)</summary>

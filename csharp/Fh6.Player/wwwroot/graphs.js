@@ -96,7 +96,9 @@ const Graphs = {
 
     lanes.forEach((lane, li) => {
       const isLast = li === lanes.length - 1;
-      const ids = lane.s.filter((id) => !SERIES[id].mark && !SERIES[id].strip);
+      // 線の系列。取得元に無い系列(データが無いもの。サイドブレーキなど)は描かない
+      const shown = lane.s.filter((id) => SERIES[id].mark || SERIES[id].strip || this.data[id] != null);
+      const ids = shown.filter((id) => !SERIES[id].mark && !SERIES[id].strip);
       const flags = {
         contact: lane.s.includes("contact"), jump: lane.s.includes("jump"),
         surface: lane.s.includes("surface"), lines: ids.length > 0,
@@ -111,11 +113,13 @@ const Graphs = {
       const title = document.createElement("div");
       title.className = "laneTitle";
       // 段の名前: 各系列の前にその線の色の印を付ける(凡例)
-      if (lane.s.length) {
-        title.innerHTML = lane.s.map((id) => {
+      if (shown.length) {
+        title.innerHTML = shown.map((id) => {
           const color = SERIES[id].stroke || (id === "contact" ? MARK_COLORS.contact : id === "jump" ? MARK_COLORS.jump : id === "shift" ? SHIFT_COLORS.ok
             : id === "counter" ? MARK_COLORS.counter : null);
-          return (color ? `<i class="sw" style="background:${color}"></i>` : "") + SERIES[id].label;
+          // サイドブレーキが推定(入力の値が出ないゲーム)なら、凡例にそう書く
+          const label = id === "handbrake" && this.data.handbrakeEstimated ? t("サイドブレーキ(推定)") : SERIES[id].label;
+          return (color ? `<i class="sw" style="background:${color}"></i>` : "") + label;
         }).join(" / ") + (units.length ? t("({units})", { units: units.map((u) => UNITS[u].label).join(" / ") }) : "");
       } else {
         title.textContent = t("(空の段)");

@@ -37,15 +37,20 @@ builder.Services.AddSingleton(opt);
 builder.Services.AddSingleton<AccessKey>();
 builder.Services.AddSingleton<TelemetryService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TelemetryService>());
+builder.Services.AddSingleton<AcrService>();   // Assetto Corsa Rally の共有メモリ(作業指示 011)
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AcrService>());
 builder.Services.AddSingleton<ObsClient>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ObsClient>());
 builder.Services.AddSingleton<ObsQualityService>();
 builder.Services.AddSingleton<ObsSceneService>();
 builder.Services.AddSingleton<RaceWatcher>();
+builder.Services.AddSingleton<PedalTrace>(sp => new PedalTrace(sp.GetRequiredService<TelemetryService>(), sp.GetRequiredService<AcrService>()));
+builder.Services.AddSingleton<AcrAutoSetting>();
+builder.Services.AddSingleton<AcrAutoRecorder>();
 builder.Services.AddSingleton<SessionController>(sp => new SessionController(
     sp.GetRequiredService<RecorderOptions>(), sp.GetRequiredService<TelemetryService>(), sp.GetRequiredService<ObsClient>(),
     sp.GetRequiredService<ObsQualityService>(), sp.GetRequiredService<ILogger<SessionController>>(), sp.GetRequiredService<RaceWatcher>(),
-    sp.GetRequiredService<ObsSceneService>()));
+    sp.GetRequiredService<ObsSceneService>(), sp.GetRequiredService<AcrService>(), sp.GetRequiredService<AcrAutoSetting>()));
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(60));
 
 var app = builder.Build();
@@ -54,6 +59,8 @@ var controller = app.Services.GetRequiredService<SessionController>();
 var quality = app.Services.GetRequiredService<ObsQualityService>();
 var scene = app.Services.GetRequiredService<ObsSceneService>();
 var race = app.Services.GetRequiredService<RaceWatcher>();   // 記録していなくても、受信していれば車両とレースを判定する
+var pedals = app.Services.GetRequiredService<PedalTrace>();  // 記録していなくても、受信していればペダルの値をためる
+app.Services.GetRequiredService<AcrAutoRecorder>();          // ACR のステージに入ったら記録を自動で始め、出たら止める
 
 // /api/* は合言葉必須(ヘッダ X-Key かクエリ k)
 app.Use(async (ctx, next) =>
@@ -81,6 +88,9 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.MapGet("/api/status", () => Results.Json(controller.GetStatus()));
+
+// 画面の「ペダル」: since(前回の答えの last)より後の行と、今の値
+app.MapGet("/api/pedals", (long? since) => Results.Json(pedals.Read(since ?? 0, Clock.Now())));
 
 app.MapPost("/api/start", async (StartRequest? req) =>
 {
@@ -110,7 +120,14 @@ app.MapPost("/api/scene", (SceneRequest? req) =>
 {
     if (controller.IsActive)
         return Results.Json(new ApiError(Strings.T("記録中は変えられません")), statusCode: 409);
-    scene.SaveScene(req?.Scene);
+    scene.SaveScene(req?.Scene, req?.Game ?? controller.NextGame());
+    return Results.Json(controller.GetStatus());
+});
+
+// ACR のステージで自動で記録するか(画面のスイッチ。保存先フォルダに覚える)
+app.MapPost("/api/acr-auto", (AcrAutoRequest? req) =>
+{
+    app.Services.GetRequiredService<AcrAutoSetting>().Set(req?.Enabled ?? true);
     return Results.Json(controller.GetStatus());
 });
 

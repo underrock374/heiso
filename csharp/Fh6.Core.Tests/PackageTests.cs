@@ -212,7 +212,10 @@ public sealed class PackageTests : IDisposable
             "recv_time", "timestamp_ms", "is_race_on", "race_pos", "cur_race_time", "speed", "position_x", "position_y", "position_z", "yaw",
             "car_ordinal", "car_class", "car_pi", "drivetrain", "num_cylinders", "lap_no", "cur_lap", "dist_traveled",
         };
-        var sb = new StringBuilder(string.Join(",", cols) + "\n");
+        // 書き出しは FH6 の読み手で読むので、ほかの FH6 の列も要る(値は 0)
+        var rest = Fh6Run.Columns.Except(cols).ToArray();
+        var zeros = string.Concat(rest.Select(_ => ",0"));
+        var sb = new StringBuilder(string.Join(",", cols.Concat(rest)) + "\n");
         for (int i = 0; i < seconds * 30; i++)
         {
             double t = Zero + i / 30.0;
@@ -231,7 +234,7 @@ public sealed class PackageTests : IDisposable
                 v = new double[] { 0, i * 33, 1, racing ? 1 : 0, rt, racing ? 45 : 0, x, 10, 0, 0, 1234, 4, 738, 2, 6, 0, rt, racing ? x : -5 };
             }
             v[0] = t;
-            sb.Append(string.Join(",", v.Select(d => d.ToString("R", CultureInfo.InvariantCulture)))).Append('\n');
+            sb.Append(string.Join(",", v.Select(d => d.ToString("R", CultureInfo.InvariantCulture)))).Append(zeros).Append('\n');
         }
         using (var gz = new GZipStream(File.Create(Path.Combine(folder, "telemetry.csv.gz")), CompressionLevel.Fastest))
             gz.Write(Encoding.UTF8.GetBytes(sb.ToString()));
@@ -373,10 +376,10 @@ public sealed class PackageTests : IDisposable
             Assert.Matches(@"""race_time_sec"": 3\.4\d+", pj);
             Assert.Equal(info.Video.CutFromSec, PackageInfo.Parse(pj).Video.CutFromSec);   // 読み直しても同じ値
             using var csv = new StreamReader(new GZipStream(zip.GetEntry("telemetry.csv.gz")!.Open(), CompressionMode.Decompress));
-            csv.ReadLine();
+            var head = csv.ReadLine()!;
             var row = csv.ReadLine()!;
             Assert.Matches(@"^\d+\.\d+,", row);   // recv_time はピリオド、区切りはカンマのまま
-            Assert.Equal(18, row.Split(',').Length);   // 偽の記録の列の数(小数点のカンマで列が増えていない)
+            Assert.Equal(head.Split(',').Length, row.Split(',').Length);   // 見出しと同じ列の数(小数点のカンマで列が増えていない)
         }
         finally
         {

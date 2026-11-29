@@ -59,6 +59,28 @@ The telemetry doesn't include car or course names, so you name them in the Recor
 - You may close them with **Later** (あとで). You can name them after the race or after stopping the recording with **Fix course / car names** (コース名・車名を直す) under **Last race** (直前のレース). The names appear in the Player's list of races
 - You can also name cars and courses with **Name it** (名前を付ける) in the Player (see "Choosing a race" below)
 
+### Pedals
+
+Press **Pedals** (ペダル) to show how far the brake (red) and throttle (green) are pressed, as large % numbers and a graph of the last 8 seconds. Use it to practice pedal work while watching your smartphone, for example pressing the brake fully and then releasing it in a falling slope, or pressing the throttle in gently.
+
+![Pedals (brake and throttle % at the top, a graph of the last 8 seconds below; red is the brake, green is the throttle)](../images/usage/31-recorder-pedals.png)
+
+- It works whether or not you are recording or in a race. Opening it while recording doesn't affect the recording (the red or blue border stays)
+- During menus, pauses and loading it shows "—" and the graph line breaks
+- It only shows values and doesn't judge them. **Back** (戻る) returns to the main screen
+
+### Recording Assetto Corsa Rally
+
+You can also record Assetto Corsa Rally (ACR) (0.5.0+). If ACR is running, the Recorder records ACR; otherwise it records FH6 (set `Game` in the Recorder's settings to `fh6` or `acr` to fix it).
+For ACR, the Recorder reads the values the game puts out inside the PC (shared memory), so no setting in the game is needed. Run the Recorder on the same PC as ACR.
+
+- **Recording and the video start automatically when you enter a stage or restart it, and stop when you leave the stage.** Recording continues through the results screen and the replay after the finish, so the replay is recorded too
+- Turn automatic recording on or off with the switch **Record ACR stages automatically** (ACR のステージで自動で記録する). If you stop with the round button, it doesn't start again during that run, and starts automatically again on the next run. A recording you started with the button outside a stage continues until you stop it with the button
+- The recording folder name has `#ACR` after the date and time, like `20261129_174925#ACR`
+- Course and car names come from the game, so the car and course checks don't appear. The screen shows the course name, car name and stage state
+- The **Scene to record** is remembered separately for FH6 and ACR. It helps to create a separate HEISO scene that fits the size of the ACR screen
+- Values are recorded 100 times per second (about 1.2 MB per minute)
+
 ### Quitting
 
 Press **Ctrl+C** in the Recorder's black window.
@@ -124,6 +146,18 @@ Choosing one moves to 3 seconds before its start and sets the graphs to that rac
 
 - Setting **X axis** (横軸) to **Distance** (距離) lines up the graphs by distance from the start. Runs redone with rewind are left out, and the race is shown as the one run that made it to the finish
 - With **Skip ON** (スキップ ON), playback skips redo sections (rewinds, missed checkpoints) and pauses (photo mode, menus)
+
+### Watching Assetto Corsa Rally recordings
+
+ACR recordings are shown on the same screen as FH6. The differences are:
+
+- A race runs from the start of the stage to the finish (the marshal scene after the finish is not included). A restarted stage is a separate race. On a circuit, one lap is one run
+- Pauses, replays in the middle and the wait after a respawn are sections you can skip (**Skip ON**)
+- The brake row shows a handbrake line (estimated from rear-wheel lock)
+- Load transfer is calculated from the per-wheel loads (N) that the game puts out, not from suspension travel. The graphs **Load front/rear** and **Load left/right** are also in N
+- The friction circle shows four small circles, one per tire (see "The Assetto Corsa Rally friction circle (four small circles)" below). The graph rows include **Front tyre friction** and **Rear tyre friction** (100 = the top 2% that tire used in this run)
+
+![ACR load transfer (the load moved is shown in N at the top left)](../images/usage/32-acr-load-transfer.png)
 
 ### Course map
 
@@ -215,6 +249,38 @@ The two pictures below show how to read the dot. The orange arrow is the force t
 
 ![Cornering: the tires pull the car toward the center of the turn, so in a right-hand corner the dot goes right](../images/usage/17-friction-corner-en.png)
 
+#### The Assetto Corsa Rally friction circle (four small circles)
+
+For ACR recordings, **a small friction circle for each tire** appears around the main friction circle. The game puts out the load and force of each tire, so you can see which tire is using all of its grip.
+
+![The ACR friction circle (four small circles, one per tire, around the large circle)](../images/usage/29-acr-friction-circle.png)
+
+![The rear right tire's dot has gone past its circle, and that small circle is thick orange (the dot in the main circle doesn't turn orange)](../images/usage/28-acr-tire-over.png)
+
+- **Layout**: the tires as seen from above the car. The top two are the front tires, the bottom two the rear tires, and left is the left tire (the same as the four bars of load transfer)
+- **Solid circle**: **roughly the force that tire can give with its load now**. A tire carrying more load has a bigger circle. Under braking the front circles grow; in a right-hand corner the outside (left) circles grow
+- **Dashed circle**: the size with the load when the car is standing still. If the solid circle is bigger than the dashed one, that tire has gained load; if smaller, it has lost load
+- **Dot**: the force that tire is giving now. The directions are the same as the main friction circle (up = acceleration, down = braking, right = force turning right)
+- **Thick orange circle**: the dot has gone past the solid circle (that tire is using all of its grip). It stays for a moment (0.3 s) after the dot comes back, so you can follow which tire went over first
+- A tire in the air has no solid circle or dot (only the dashed circle). The small circles are smoothed with the same **Smoothing** width
+- The size of the circles is based on the top 2% of friction that tire used in this run (not the car's true limit)
+
+ACR recordings differ from FH6 in these ways:
+
+- **The dot and trail don't turn orange.** ACR doesn't put out a slip limit value. Use the thick orange small circles to see whether a tire is at its limit
+- **There are no per-surface rings.** ACR doesn't put out the road surface type, so there is one ring (it is labeled "Paved" even on snow or dirt stages)
+- **The green dashed line (measure mode limit) doesn't appear.** ACR recordings are not yet supported by measure mode
+
+#### How to read the friction circle
+
+The dot is the force now, and the ring is a rough limit from this drive. Look at three things:
+
+1. **Does the dot reach the ring in corners?** If it doesn't, you could still corner faster (the **Friction circle %** graph shows the same thing)
+2. **How you move from braking into the turn.** If the dot swings from the bottom to the side along the edge of the ring, you keep using the grip. If it goes back to the middle before moving to the side, you are not using the grip in between
+3. **Which tire reached its limit first** (Assetto Corsa Rally recordings only; see "The four small circles" above). If a front circle turns thick orange first, it is understeer; if a rear one does, it is oversteer
+
+The load transfer view shows something different. The friction circle tells you whether you are using the tires fully; load transfer tells you which way the load moved and how late (see "Load transfer and the friction circle" above).
+
 ### Performance mode
 
 ![The Visualize / Performance / Measure switch in the top bar](../images/usage/19-mode-switch.png)
@@ -289,6 +355,18 @@ The profile combines every recording of the same car (same model, class, PI, dri
 - **Assists**: ABS, traction control and the other assists change the braking, cornering and launch limits, so the limits are shown separately for each race's assist settings (the power curve and gear ratios are not split). Assists are not in the telemetry, so set them per race under **Assists** in **Name** (名前を付ける) in the top bar: ABS, TC (traction control), STM (stability management) and LC (launch control) on / off, and shifting (AT / manual). Each limit uses only races with the same settings for the assists that affect it (braking = ABS, cornering = TC and STM, launch = TC and LC). Races without them set are grouped as "unknown"
 - For a new car, first drive one normal run. Once the gear ratios are known, the advice from the second run on tells you which gear and what speed to use
 - Profiles are stored on this PC in `%LOCALAPPDATA%\HEISO\Player\profiles`. Nothing is written to your recording folders. If you delete them, they are rebuilt when you open the recordings again
+
+### Overlay on the video (preview)
+
+Press **Data** (データ) under **Overlay** (重ねる) in the right panel to show telemetry over the video (0.5.0+). Press it again to hide it.
+
+- Bottom box: bars for throttle and brake (and handbrake for ACR), a steering bar, a small friction circle or load transfer (whichever is selected in the course map area), and speed and gear. The labels are English abbreviations (THR, BRK, HB, STEER, etc.)
+- Above the bottom box: a course map of the current race (from above, north up; driven part in blue, current position as a yellow dot)
+- While watching a replay, the game's race clock and the distance from the start (a number, and a bar against the distance to the finish) also appear at the top center of the video
+- Choose the position from **Bottom left** / **Bottom right**. You can drag the parts (bottom box, course map, clock and distance at the top) anywhere. Choosing the position again puts them back
+- It also matches when you are watching an assigned replay or a separately recorded video. It isn't burned into the video of an exported package
+
+![The overlay on an ACR replay (course map at the bottom left; friction circle, pedals, steering, speed and gear; the race clock and distance at the top center)](../images/usage/30-video-overlay.png)
 
 ### Settings
 
@@ -398,6 +476,12 @@ Switch between the recording and assigned videos with **Video** (動画) at the 
 
 4. If the confidence is low, or nothing was found, click **Match race N manually** (○ レース目に手動で合わせる; the race selected in **Race** at the top). At the first frame of the replay click **This frame = replay start** (いまのコマ = リプレイの先頭), or at the moment of the finish (just before the screen goes black) click **= Finish** (= ゴール)
 
+**Assetto Corsa Rally replays**
+
+- After the finish, play the replay to the end from the results screen. The Recorder keeps recording until you leave the stage, so the replay goes into the same recording
+- **Find the replay in the recording** uses the "Loading" at the bottom right of the screen to find where the replay is. If the respawn black-outs line up between the run and the replay, the confidence is high
+- An ACR replay shows the run in real time, including restarts and respawns. So the graphs, course map and skippable sections are the same as for the recording. If it is off, align it with **Manual sync** and the **Fine sync adjustment** window, the same as for the recording
+
 **Assigning a separately recorded video**
 
 1. Choose a race with **Race** at the top, then **Add video** → **Choose a video of the live run…** (ライブ走行の動画を選ぶ…; a video of you driving) or **Choose a replay video…** (リプレイの動画を選ぶ…; a video of only the replay)
@@ -437,10 +521,11 @@ If you assigned a video to the wrong race, or no longer need it, choose that vid
    - **Shrink to 720p** (720p に縮める): re-encodes with ffmpeg. The file becomes smaller (around 140 MB for a 4-minute race) and easier to share. It takes tens of seconds with a GPU, or a few minutes with the CPU only. ffmpeg is needed ("8." in [install.md](install.md))
 3. Choose where to save with **Choose where to save and export** (保存先を選んで書き出す), and a `.heiso.zip` is created. For 720p, the progress is shown at the bottom of the screen (you can cancel with **Stop**)
 
-- The video runs from 5 seconds before the race's start to 5 seconds after the finish (the ranking screen after the finish is not included)
+- The video runs from 5 seconds before the race's start to 5 seconds after the finish (the ranking screen after the finish is not included; for ACR, it ends partway through the marshal scene after the finish)
 - The package contains the video, the telemetry for the same range, the course and car names, the race time and more. The note you entered in the Recorder is also included
 - You can't export from a recording made without video, or from a recording that is still in progress
-- If a replay or a separately recorded video is selected in **Video** at the top, **that video** is exported. For a replay, the package contains the video from the start of the replay to the finish (where the screen goes black), and the telemetry of the run that remained to the finish. When exporting at the original quality, the start may be about 1 second late (the first part of a replay overlaps with a screen transition, so none of the driving is lost)
+- If a replay or a separately recorded video is selected in **Video** at the top, **that video** is exported. For an FH6 replay, the package contains the video from the start of the replay to the finish (where the screen goes black), and the telemetry of the run that remained to the finish. When exporting at the original quality, the start may be about 1 second late (the first part of a replay overlaps with a screen transition, so none of the driving is lost)
+- For an ACR replay, the package contains the telemetry for the same range as the recording, and the replay video for that range
 - **No audio** (音声を入れない) makes a video without sound (when you don't want the music in it)
 
 ### Opening a package you received
@@ -461,9 +546,10 @@ Choose the `.heiso.zip` with **Open package** (パッケージを開く) in the 
 
 ## Known limitations
 
-- Only Forza Horizon 6 (PC) and Windows are supported
+- Only Forza Horizon 6 (PC), Assetto Corsa Rally (PC) and Windows are supported
 - OBS Studio is required for recording
-- The game sends telemetry about 30–60 times per second (depending on the game's fps)
+- FH6 sends telemetry about 30–60 times per second (depending on the game's fps). ACR is recorded 100 times per second
+- Some features don't work with ACR recordings yet: measure mode, the power curve and shift gain/loss in performance mode, road surface types (the surface row and **Surface** on the course map), and the marks for slip over the limit. The replay can't be found automatically in a video where the "Loading" at the bottom right isn't visible (the game screen fills only part of the video)
 - Whether a race was finished or abandoned is estimated from the telemetry
 - Comparing two runs on the same course side by side ("HEISO") will come in a later version
 

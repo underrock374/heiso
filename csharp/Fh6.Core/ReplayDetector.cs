@@ -40,9 +40,6 @@ public static partial class ReplayDetector
     /// <summary>角速度の大きさの移動平均の幅(秒)</summary>
     public const double SmoothSec = 1.0;
 
-    /// <summary>使う列(RaceTimeline の列に足す)</summary>
-    public static readonly string[] Columns = { "angular_velocity_x", "angular_velocity_y", "angular_velocity_z" };
-
     public sealed record Result(
         double ZeroVideoSec, double EndVideoSec, double CleanDurationSec,
         string Method, string Confidence, double? Corr, double? LagSec, string? Warning);
@@ -144,7 +141,7 @@ public static partial class ReplayDetector
     /// <summary>最終の時間軸の、角速度の大きさ √(ωx²+ωy²+ωz²) の 1 秒の移動平均。時刻はレースタイム</summary>
     public static (double[] RaceTime, double[] Value) AngularSignal(TelemetryTable t, RaceTimeline timeline)
     {
-        var wx = t["angular_velocity_x"]; var wy = t["angular_velocity_y"]; var wz = t["angular_velocity_z"];
+        var wx = t[RunColumns.PitchRate]; var wy = t[RunColumns.YawRate]; var wz = t[RunColumns.RollRate];
         int n = timeline.Rows.Count;
         var time = timeline.RaceTime.ToArray();
         var raw = new double[n];
@@ -217,7 +214,7 @@ public static partial class ReplayDetector
     }
 
     /// <summary>ffmpeg を動かして標準出力と標準エラーを集める。進み具合は -progress の out_time_us か、metadata の pts_time から</summary>
-    private static (string Out, string Err) Run(string ffmpeg, string args, double durationSec, Action<double> progress,
+    internal static (string Out, string Err) Run(string ffmpeg, string args, double durationSec, Action<double> progress,
                                                CancellationToken ct, bool ptsFromMetadata = false)
     {
         var psi = new ProcessStartInfo(ffmpeg, args)

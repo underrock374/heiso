@@ -14,6 +14,9 @@ const FINISHED_BY = {
   menu: t("直後の停止区間で、レースの時計が止まっていた(メニュー)"),
   log_end: t("リザルト画面のまま記録が終わった"),
   speed: t("終えた瞬間の速度と、直後の停止区間の長さから"),
+  // Assetto Corsa Rally(作業指示 012)
+  time_stopped: t("車が動いているのに、ステージの時間が止まった(ゴール)"),
+  reset: t("ステージの時間が 0 に戻った(やり直しか、ステージを出た)"),
 };
 
 function raceLabel(r, i) {

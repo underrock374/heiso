@@ -93,7 +93,7 @@ public sealed class SessionJsonGoldenTests : IDisposable
         Assert.NotEmpty(_session.Power);
         Assert.NotEmpty(_session.Shifts);
         Assert.NotEmpty(_session.Laps);
-        Assert.NotEmpty(RaceSkips.Find(_session.Table, _session.Races.Select(r => r.Segment)));
+        Assert.NotEmpty(_session.Run.Skips(_session.Races.Select(r => r.Segment)));
         var measure = JsonSerializer.SerializeToNode(_session.BuildMeasure(), JsonOptions)!;
         Assert.NotNull(Assert.Single(measure["cars"]!.AsArray())!["curve"]);
     }

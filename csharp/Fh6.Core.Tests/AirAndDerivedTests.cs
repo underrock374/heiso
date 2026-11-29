@@ -69,11 +69,13 @@ public class DerivedSeriesTests
     public void カウンターはハンドルと回る向きが逆のとき()
     {
         double v = 60;   // m/s
-        Assert.True(DerivedSeries.IsCounterSteer(12, -0.55, v));    // 左へ回っているのに右へ切る
-        Assert.False(DerivedSeries.IsCounterSteer(-10, -0.5, v));   // 左へ回り、左へ切る(ふつうの旋回)
-        Assert.False(DerivedSeries.IsCounterSteer(2, -0.5, v));     // 切りがわずか
-        Assert.False(DerivedSeries.IsCounterSteer(12, -0.05, v));   // ほとんど回っていない
-        Assert.False(DerivedSeries.IsCounterSteer(12, -0.55, 3));   // 遅い
+        // 操舵は共通の走りの −1〜1(FH6 の −127〜127 を 127 で割ったもの)
+        Assert.True(DerivedSeries.IsCounterSteer(12 / 127.0, -0.55, v));    // 左へ回っているのに右へ切る
+        Assert.False(DerivedSeries.IsCounterSteer(-10 / 127.0, -0.5, v));   // 左へ回り、左へ切る(ふつうの旋回)
+        Assert.False(DerivedSeries.IsCounterSteer(2 / 127.0, -0.5, v));     // 切りがわずか
+        Assert.False(DerivedSeries.IsCounterSteer(3 / 127.0, -0.5, v));     // 境目(3 はカウンターにしない。FH6 の値のときと同じ)
+        Assert.False(DerivedSeries.IsCounterSteer(12 / 127.0, -0.05, v));   // ほとんど回っていない
+        Assert.False(DerivedSeries.IsCounterSteer(12 / 127.0, -0.55, 3));   // 遅い
     }
 
     [Fact]

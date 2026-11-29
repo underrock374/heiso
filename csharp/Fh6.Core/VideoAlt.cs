@@ -81,10 +81,13 @@ public sealed class VideoAltSync
     public const string MethodAutoBlackMotion = "auto_black_motion";
     public const string MethodAutoBlack = "auto_black";
     public const string MethodManual = "manual";
+    /// <summary>ACR(作業指示 014): 右下の Loading でリプレイを区切り、リスポーンの暗転を走りとリプレイで突き合わせた / Loading だけ</summary>
+    public const string MethodAutoLoadingBlack = "auto_loading_black";
+    public const string MethodAutoLoading = "auto_loading";
 
     /// <summary>race_time(リプレイ。replay_zero_video_sec で合わせる)/ recv_time(ライブ。points で合わせる)</summary>
     public string Basis { get; set; } = BasisRecvTime;
-    /// <summary>auto_black_motion / auto_black / manual</summary>
+    /// <summary>auto_black_motion / auto_black / manual。ACR は auto_loading_black / auto_loading</summary>
     public string Method { get; set; } = MethodManual;
     /// <summary>自動のときの確度(high / low)。手動なら null</summary>
     public string? Confidence { get; set; }

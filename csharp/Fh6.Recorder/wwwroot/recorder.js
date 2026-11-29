@@ -40,23 +40,27 @@ function fmtTime(sec) {
 }
 
 const STATE_NAMES = { race: t("レース中"), freeroam: t("フリーローム"), idle: t("停車中"), menu: t("メニュー/ロード"), none: t("受信なし") };
+// Assetto Corsa Rally の状態(C# の AcrLiveStatus.state)
+const ACR_STATE_NAMES = { stage: t("ステージ中"), paused: t("一時停止・結果の画面"), menu: t("メニュー"), none: t("受信なし") };
 const num = n => Number(n).toLocaleString("en-US");   // 数は地域の形式によらず、3 桁ごとにカンマ
 
 /** @param {RecorderStatus} s */
 function render(s) {
   latest = s;
   const tel = s.telemetry, obs = s.obs, ses = s.session;
+  const acr = s.acr && s.acr.available ? s.acr : null;   // Assetto Corsa Rally が動いているとき
   const running = s.state === "running";
   const transitioning = s.state === "starting" || s.state === "stopping";
 
   // 信号
-  const telOk = tel.listening && tel.hz > 0;
+  const telOk = acr ? true : tel.listening && tel.hz > 0;
   $("sigTel").className = "sig " + (telOk ? "ok" : "bad");
   // UDP の送り直し(パススルー。SimHub などと併用するとき)。設定の誤りは赤で出す
   const fwd = tel.forward;
   const fwdText = !fwd ? "" : fwd.error ? `${t(" ・ ")}${fwd.error}`
     : t(" ・ 転送 {targets}{failed}", { targets: fwd.targets.join(", "), failed: fwd.failures ? t("(送れなかった {n})", { n: num(fwd.failures) }) : "" });
-  $("telText").textContent = (tel.error ? tel.error
+  $("telText").textContent = acr ? (acr.state === "stage" ? t("ACR {hz}Hz", { hz: Math.round(acr.hz) }) : t("ACR 起動中"))
+    : (tel.error ? tel.error
     : telOk ? t("テレメトリ {hz}Hz", { hz: Math.round(tel.hz) })
     : t("テレメトリ 受信なし(UDP {port})", { port: tel.port })) + fwdText;
   $("telText").title = fwd && !fwd.error ? t("送り直した数: {n}", { n: num(fwd.packets) }) : "";
@@ -80,11 +84,13 @@ function render(s) {
   else if (running && ses) {
     $("mainTop").textContent = fmtTime(ses.elapsedSec);
     if (!btn.classList.contains("armed"))
-      $("mainSub").textContent = ses.videoActive ? t("録画+ログ ・ タップで停止") : t("ログのみ ・ タップで停止");
+      $("mainSub").textContent = (ses.videoActive ? t("録画+ログ ・ タップで停止") : t("ログのみ ・ タップで停止"))
+        + (ses.auto ? t(" ・ ステージを出ると自動で停止") : "");
   } else {
     btn.classList.remove("armed");
     $("mainTop").textContent = t("記録開始");
-    $("mainSub").textContent = $("video").checked && obs.connected ? t("録画+ログ") : t("ログのみ");
+    $("mainSub").textContent = ($("video").checked && obs.connected ? t("録画+ログ") : t("ログのみ"))
+      + (s.acrAutoRecord ? t(" ・ ACR のステージに入ると自動で開始") : "");
   }
 
   // 警告
@@ -101,15 +107,27 @@ function render(s) {
   $("label").disabled = running || transitioning;
   renderQuality(s, running || transitioning);
   renderScene(s, running || transitioning);
+  // ACR のステージで自動で記録する(スイッチ。ボタンで止めても変わらない。次の走りでまた始める)
+  $("acrAutoBox").hidden = !acr;
+  const acrAuto = /** @type {HTMLInputElement} */ ($("acrAuto"));
+  if (document.activeElement !== acrAuto) acrAuto.checked = s.acrAutoRecord;
+  $("acrAutoHint").textContent = s.acrAutoRecord
+    ? t("ステージに入るか、ステージをやり直すと始め、ステージを出ると止めます。途中でボタンで止めても、次の走りでまた始めます") : "";
   $("markerBtn").disabled = !running;
   $("markerBtn").textContent = running && ses && ses.markers ? t("マーカーを打つ({n})", { n: ses.markers }) : t("マーカーを打つ");
 
   // ライブ値
   let st = STATE_NAMES[tel.state] || "—";
   if (tel.state === "race" && tel.racePos) st += t(" {pos}位", { pos: tel.racePos });
-  $("lvState").textContent = st;
+  $("lvState").textContent = acr ? t("ACR: {state}", { state: ACR_STATE_NAMES[acr.state] || "—" }) : st;
   $("lvSpeed").textContent = s.speedText ?? "—";   // 単位は C# が決めて書く(appsettings の SpeedUnit)
   renderRace(s.race, tel);
+  if (acr) {   // ACR はコースと車の名前がゲームから出る(登録しない)
+    $("lvCar").textContent = acr.car || "—";
+    $("lvCar").title = "";
+    $("lvCourse").textContent = acr.track || "—";
+    $("lvSetup").textContent = "—";
+  }
   $("lvRows").textContent = ses ? num(ses.rows) : "—";
 
   // 前回
@@ -357,6 +375,8 @@ function renderScene(s, locked) {
   const sel = $("scene"), sc = s.scene;
   $("sceneBox").hidden = !s.obs.enabled || !sc;
   if (!sc) return;
+  // シーンはゲームごとに覚える(ACR は FH6 と画面の大きさが違うので、別のシーンを選べる)
+  $("sceneTitle").textContent = sc.game === "acr" ? t("録画するシーン(ACR)") : t("録画するシーン");
   const scenes = sc.scenes || [];
   const missing = sc.selected && !scenes.includes(sc.selected) && sc.scenes != null;
   // 選択肢は、シーンの一覧か今のシーンが変わったときだけ作り直す(開いている一覧が閉じないように)
@@ -443,13 +463,131 @@ $("markerBtn").addEventListener("click", async () => {
 
 $("video").addEventListener("change", () => latest && render(latest));
 $("scene").addEventListener("change", async () => {
-  try { render(await api("/api/scene", { scene: $("scene").value || null })); }
+  try { render(await api("/api/scene", { scene: $("scene").value || null, game: latest && latest.scene ? latest.scene.game : null })); }
+  catch (e) { toast(e.message); }
+});
+$("acrAuto").addEventListener("change", async () => {
+  try { render(await api("/api/acr-auto", { enabled: /** @type {HTMLInputElement} */ ($("acrAuto")).checked })); }
   catch (e) { toast(e.message); }
 });
 $("quality").addEventListener("change", async () => {
   try { render(await api("/api/quality", { preset: $("quality").value })); }
   catch (e) { toast(e.message); }
 });
+
+// ---------------------------------------------------------------- ペダル(ブレーキとアクセルの踏み込み)
+// 値・% への換算・途切れの判断は C#(PedalTrace)。ここは前回より後の行を受け取って描くだけ。記録の操作は裏でそのまま続く
+
+let pedalOpen = false, pedalTimer = null, pedalSince = 0;
+/** 描いている行(古い順) @type {PedalSample[]} */
+let pedalRows = [];
+
+function openPedals() {
+  pedalOpen = true;
+  pedalSince = 0;
+  pedalRows = [];
+  $("main").hidden = true;
+  $("pedals").hidden = false;
+  pollPedals();
+}
+
+function closePedals() {
+  pedalOpen = false;
+  clearTimeout(pedalTimer);
+  $("pedals").hidden = true;
+  $("main").hidden = false;
+}
+
+async function pollPedals() {
+  clearTimeout(pedalTimer);
+  if (!pedalOpen) return;
+  try {
+    /** @type {PedalTraceStatus} */
+    const r = await api(`/api/pedals?since=${pedalSince}`);
+    if (r.last < pedalSince) pedalRows = [];   // アプリを起動し直した(番号が戻った)
+    pedalRows = pedalRows.concat(r.samples).filter(s => s.time >= r.now - r.windowSec);
+    pedalSince = r.last;
+    drawPedals(r);
+  } catch (e) {
+    if (e.status === 401) { fatal(e.message); return; }
+    $("pvBrake").textContent = "—";
+    $("pvAccel").textContent = "—";
+  }
+  if (pedalOpen) pedalTimer = setTimeout(pollPedals, 100);   // 開いている間は 0.1 秒ごと
+}
+
+/** @param {number | null} v */
+const pedalText = v => v == null ? "—" : `${Math.round(v)}%`;
+
+/** @param {PedalTraceStatus} r */
+function drawPedals(r) {
+  $("pvBrake").textContent = pedalText(r.brakeNow);
+  $("pvAccel").textContent = pedalText(r.accelNow);
+  $("pedalsTitle").textContent = t("ブレーキとアクセルの踏み込み(直近 {sec} 秒)", { sec: r.windowSec });
+
+  const c = /** @type {HTMLCanvasElement} */ ($("pedalGraph"));
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+  }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+
+  const css = getComputedStyle(document.body);
+  const color = name => css.getPropertyValue(name).trim();
+  const left = 40, right = 10, top = 10, bottom = 24;
+  const pw = w - left - right, ph = h - top - bottom;
+  const start = r.now - r.windowSec;
+  const x = time => left + (time - start) / r.windowSec * pw;
+  const y = pct => top + (1 - pct / 100) * ph;
+
+  // 目盛り: 縦は 25% ごと、横は 1 秒ごと(数字は 2 秒ごと。右端が今)
+  g.font = "12px system-ui, sans-serif";
+  g.lineWidth = 1;
+  g.strokeStyle = color("--line");
+  g.fillStyle = color("--muted");
+  g.textAlign = "right";
+  g.textBaseline = "middle";
+  for (let pct = 0; pct <= 100; pct += 25) {
+    g.beginPath(); g.moveTo(left, y(pct)); g.lineTo(left + pw, y(pct)); g.stroke();
+    g.fillText(`${pct}%`, left - 6, y(pct));
+  }
+  g.textAlign = "center";
+  g.textBaseline = "top";
+  for (let sec = 0; sec <= r.windowSec; sec++) {
+    const px = x(r.now - sec);
+    g.beginPath(); g.moveTo(px, top + ph); g.lineTo(px, top + ph + 4); g.stroke();
+    if (sec % 2 === 0) g.fillText(sec === 0 ? "0" : `-${sec}`, px, top + ph + 7);
+  }
+
+  // 線(値の無い行で切る)
+  const line = (key, stroke) => {
+    g.strokeStyle = stroke;
+    g.lineWidth = 3;
+    g.lineJoin = "round";
+    g.beginPath();
+    let pen = false;
+    for (const s of pedalRows) {
+      const v = s[key];
+      if (v == null) { pen = false; continue; }
+      if (pen) g.lineTo(x(s.time), y(v)); else g.moveTo(x(s.time), y(v));
+      pen = true;
+    }
+    g.stroke();
+  };
+  g.save();
+  g.beginPath(); g.rect(left, top - 2, pw, ph + 4); g.clip();
+  line("accel", color("--ok"));
+  line("brake", color("--rec"));
+  g.restore();
+}
+
+$("pedalsBtn").addEventListener("click", openPedals);
+$("pedalsBack").addEventListener("click", closePedals);
+window.addEventListener("resize", () => { if (pedalOpen && pedalRows.length) pollPedals(); });
 
 // PC(このPC上のブラウザ)で開いたときだけ QR を出す
 async function setupConnect() {

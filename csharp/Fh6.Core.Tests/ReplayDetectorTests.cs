@@ -120,10 +120,10 @@ public class ReplayDetectorRealLogTests
         {
             var folder = ReplayLogsFactAttribute.Find(root, prefix)!;
             var meta = SessionMeta.Load(folder);
-            var t = TelemetryTable.Load(Path.Combine(folder, SessionWriter.CsvName),
-                RaceSample.Columns.Concat(RaceTimeline.Columns).Concat(ReplayDetector.Columns).Distinct());
-            var race = RaceSegmentDetector.Detect(t).First(s => s.LikelyFinished);
-            var timeline = RaceTimeline.Build(t, race);
+            var run = Fh6Run.Load(Path.Combine(folder, SessionWriter.CsvName), out _)!;
+            var t = run.Table;
+            var race = run.DetectRaces().First(s => s.LikelyFinished);
+            var timeline = run.Timeline(race);
             var map = VideoTimeMap.Create(meta.Video, VideoSyncMethod.StartedEvent, out _)!;
             double finish = map.ToVideoSec(t[TelemetryTable.RecvTime][race.FinishIndex]);
 
@@ -144,9 +144,9 @@ public class ReplayDetectorRealLogTests
         var ffmpeg = Environment.GetEnvironmentVariable(FfmpegFactAttribute.EnvName)!;
         var folder = ReplayLogsFactAttribute.Find(Environment.GetEnvironmentVariable(RealLogsFactAttribute.EnvName)!, MultiRaceReplayLogFactAttribute.Folder)!;
         var meta = SessionMeta.Load(folder);
-        var t = TelemetryTable.Load(Path.Combine(folder, SessionWriter.CsvName),
-            RaceSample.Columns.Concat(RaceTimeline.Columns).Concat(ReplayDetector.Columns).Distinct());
-        var races = RaceSegmentDetector.Detect(t);
+        var run = Fh6Run.Load(Path.Combine(folder, SessionWriter.CsvName), out _)!;
+        var t = run.Table;
+        var races = run.DetectRaces();
         Assert.Equal(3, races.Count);
         Assert.All(races, r => Assert.True(r.LikelyFinished));
         var map = VideoTimeMap.Create(meta.Video, VideoSyncMethod.StartedEvent, out _)!;
@@ -155,7 +155,7 @@ public class ReplayDetectorRealLogTests
         for (int k = 0; k < races.Count; k++)
         {
             double? end = k + 1 < races.Count ? map.ToVideoSec(races[k + 1].StartRecvTime) : null;
-            found.Add(ReplayDetector.Detect(ffmpeg, meta.FindVideo(folder)!, t, RaceTimeline.Build(t, races[k]),
+            found.Add(ReplayDetector.Detect(ffmpeg, meta.FindVideo(folder)!, t, run.Timeline(races[k]),
                 map.ToVideoSec(recv[races[k].FinishIndex]), searchEndVideoSec: end));
         }
         Assert.Null(found[0]);

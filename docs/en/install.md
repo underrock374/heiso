@@ -14,6 +14,7 @@ Usage is described in [usage.md](usage.md).
 |---|---|
 | Windows 11 (x64) |  |
 | Forza Horizon 6 (PC) | Uses the game's telemetry output (Data Out) |
+| Assetto Corsa Rally (PC) | Instead of FH6. Reads the values the game puts out inside the PC (shared memory). No setting in the game is needed |
 | OBS Studio 31 or later | Used for recording. Tested with 32. HEISO controls OBS through its WebSocket server (obs-websocket) |
 | .NET 10 runtime | Not needed with the zip that includes the runtime (see "2." below) |
 | Microsoft Edge WebView2 Runtime | Included in Windows 11 |
@@ -97,6 +98,16 @@ The Recorder switches OBS to this scene only while recording, and switches back 
    ![The game shown in OBS](../images/install/07-obs-main.png)
 
 If you are new to OBS, you can also add the Game Capture to the scene that already exists ("Scene"). In that case, that scene is your HEISO scene.
+
+### Create a scene for ACR (Game Capture)
+
+Add **a scene** to record ACR.
+You need this when the screen resolution differs between FH6 and ACR.
+
+1. In "Scenes", click "+" to create a new scene. Give it an easy name, for example `ACR`
+2. Set it up the same way as the HEISO scene. Start the game and check that the game screen appears in the OBS preview with the correct aspect ratio
+
+![Left: ACR shown in the HEISO scene set up for FH6; the game screen sits small in the top left and the rest is black. Right: in the ACR scene, the game screen fills the preview](../images/install/14-obs-acr-scene.png)
 
 ### Automatic switching to the HEISO scene (for people who use OBS for streaming, etc.)
 
@@ -237,6 +248,9 @@ In Forza Horizon 6, under Settings → HUD and Gameplay, at the very bottom unde
 The names of the game's menus above are given for the English version of the game and may differ slightly; the screenshot shows the Japanese version.
 
 If you want to change the port, set `UdpPort` in `appsettings.Local.json` to the same value. Avoid 5200–5300, which the game itself uses.
+
+**Assetto Corsa Rally** needs no setting in the game. When the Recorder runs on the same PC as ACR, it notices that ACR is running and records ACR.
+To fix which game is recorded, set `Game` in `appsettings.Local.json` to `fh6` or `acr` (the default is `auto`). If the ACR screen size differs from FH6, create a separate HEISO scene for ACR; the Recorder remembers the scene for each game and switches to it.
 
 ### Using it with SimHub and others (pass-through)
 

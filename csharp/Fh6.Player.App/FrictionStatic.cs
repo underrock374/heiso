@@ -36,6 +36,20 @@ public static class FrictionStatic
     /// 行ごとの路面のまとめ。舗装(ジャンプ台・縁石を含む)は 0、ほかは SurfaceKind の番号(1 雪など、2 ダート、4 芝・荒れ地、5 不明)。
     /// 値が無ければ GroupNone、どれかの車輪が空中なら GroupAir、4 輪で違えば GroupMixed
     /// </summary>
+    /// <summary>
+    /// 路面の種類が無い取得元(ACR)の路面のまとめ: 値のある行は全部 0(1 つの円)、空中の車輪があれば空中、値が無ければ停止区間
+    /// </summary>
+    public static int[] OneGroup(SurfaceSeries s)
+    {
+        var groups = new int[s.Fl.Length];
+        for (int i = 0; i < groups.Length; i++)
+        {
+            if (s.Fl[i] is not { } fl || s.Fr[i] is not { } fr || s.Rl[i] is not { } rl || s.Rr[i] is not { } rr) { groups[i] = GroupNone; continue; }
+            groups[i] = new[] { fl & 7, fr & 7, rl & 7, rr & 7 }.Contains(6) ? GroupAir : 0;
+        }
+        return groups;
+    }
+
     public static int[] SurfaceGroups(SurfaceSeries s)
     {
         var groups = new int[s.Fl.Length];

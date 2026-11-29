@@ -43,6 +43,18 @@ public sealed class RaceTimeline
         Gaps = gaps;
     }
 
+    /// <summary>
+    /// 行とレースの時計から作る(FH6 以外の読み手が、自分の見分け方で行を選んで作るとき)。rows はレースの時計の順で、時計が戻らないこと
+    /// </summary>
+    public static RaceTimeline FromRows(IReadOnlyList<int> rows, IReadOnlyList<double> raceTime, int attempts = 1)
+    {
+        if (rows.Count != raceTime.Count) throw new ArgumentException("rows と raceTime の長さが違います");
+        var gaps = new List<(double, double)>();
+        for (int k = 1; k < raceTime.Count; k++)
+            if (raceTime[k] - raceTime[k - 1] > GapSec) gaps.Add((raceTime[k - 1], raceTime[k]));
+        return new RaceTimeline(rows.ToList(), raceTime.ToList(), attempts, gaps);
+    }
+
     public static RaceTimeline Build(TelemetryTable t, RaceSegment race)
     {
         var on = t["is_race_on"];

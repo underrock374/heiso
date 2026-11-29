@@ -35,13 +35,22 @@ public sealed class ObsSceneService
 
     // ---------------------------------------------------------------- 選んだシーン
 
-    /// <summary>記録アプリで選んだシーン。null なら OBS で今選んでいるシーンのまま録画する</summary>
-    public string? SelectedScene => RecorderFiles.Read<RecorderPrefs>(PrefsPath)?.Scene;
+    /// <summary>
+    /// 記録アプリで選んだシーン(ゲームごと。ACR は FH6 と画面の大きさが違うので、別のシーンを選べる)。
+    /// null なら OBS で今選んでいるシーンのまま録画する
+    /// </summary>
+    public string? SelectedScene(string game)
+    {
+        var prefs = RecorderFiles.Read<RecorderPrefs>(PrefsPath);
+        return game == AcrLayout.GameId ? prefs?.AcrScene : prefs?.Scene;
+    }
 
-    public void SaveScene(string? scene)
+    public void SaveScene(string? scene, string game)
     {
         var prefs = RecorderFiles.Read<RecorderPrefs>(PrefsPath) ?? new RecorderPrefs();
-        prefs.Scene = string.IsNullOrWhiteSpace(scene) ? null : scene;
+        var value = string.IsNullOrWhiteSpace(scene) ? null : scene;
+        if (game == AcrLayout.GameId) prefs.AcrScene = value;
+        else prefs.Scene = value;
         RecorderFiles.Write(PrefsPath, prefs);
     }
 
@@ -66,9 +75,9 @@ public sealed class ObsSceneService
     // ---------------------------------------------------------------- 切り替え
 
     /// <summary>選んだシーンに切り替える。切り替えられなくても例外にせず、理由を VideoScene.Error に入れて返す(そのときは今のシーンで録画する)</summary>
-    public async Task<VideoScene> ApplyAsync()
+    public async Task<VideoScene> ApplyAsync(string game)
     {
-        var v = new VideoScene { Selected = SelectedScene };
+        var v = new VideoScene { Selected = SelectedScene(game) };
         await _lock.WaitAsync();
         try
         {

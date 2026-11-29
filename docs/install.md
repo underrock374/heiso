@@ -13,6 +13,7 @@ English (machine-translated): [en/install.md](en/install.md)
 |---|---|
 | Windows 11(x64) |  |
 | Forza Horizon 6(PC 版) | テレメトリーのデータ出力(Data Out)を使います |
+| Assetto Corsa Rally(PC 版) | FH6 の代わりに。ゲームが PC の中に出す値(共有メモリ)を読みます。ゲームの側の設定は要りません |
 | OBS Studio 31 以降 | 録画に使います。32 で確かめています。WebSocket サーバー(obs-websocket)を使って OBS を操作します |
 | .NET 10 のランタイム | ランタイム入りの zip なら不要です(下の「2.」) |
 | Microsoft Edge WebView2 ランタイム | Windows 11 には最初から入っています |
@@ -96,6 +97,16 @@ HEISO で録画するための**シーンを 1 つ作り**、そこにゲーム�
    ![OBS にゲームが映った様子](images/install/07-obs-main.png)
 
 OBS を初めて使う人は、最初からある「シーン」にゲームキャプチャを入れてもかまいません。そのときは、そのシーンが HEISO 用のシーンになります。
+
+### ACR 用のシーンを作る(ゲームキャプチャ)
+
+ACR 用に録画する**シーンを追加**します。
+これが必要になるのは、FH6とACRで画面解像度が異なる場合です。
+
+1. 「シーン」の「+」で、新しいシーンを作る。名前は分かりやすく、例えば `ACR` にします
+2. HEISOと同様の設定をします。ゲームを起動し、OBSのプレビュー画面にゲームの画面が、正しい比率で表示されることを確認してください
+
+![左: FH6 に合わせた HEISO のシーンで ACR を映すと、ゲームの画面が左上に小さく寄り、残りが黒くなる。右: ACR 用のシーンでは、ゲームの画面がプレビューいっぱいに映る](images/install/14-obs-acr-scene.png)
 
 ### HEISO 用のシーンへの自動の切り替え(OBS を配信などに使っている人へ)
 
@@ -233,6 +244,9 @@ Forza Horizon 6 の「設定」→「画面表示とゲームプレイ」の、�
 ![設定 → 画面表示とゲームプレイ → テレメトリ](images/install/12-game-data-out.png)
 
 ポートを変えたいときは、`appsettings.Local.json` の `UdpPort` も同じ値にします。5200〜5300 はゲーム自身が使うので避けてください。
+
+**Assetto Corsa Rally** は、ゲームの側の設定は要りません。記録アプリを ACR と同じ PC で動かすと、ACR が動いているのを見つけて ACR を記録します。
+どちらのゲームを記録するかを固定したいときは、`appsettings.Local.json` の `Game` を `fh6` か `acr` にします(既定は `auto`)。ACR の画面の大きさが FH6 と違うなら、ACR 用の HEISO のシーンを別に作っておくと、記録アプリがゲームごとに覚えて切り替えます。
 
 ### SimHub などと一緒に使う(パススルー)
 

@@ -184,6 +184,27 @@ body.running .main-btn .top { font-size: 40px; font-weight: 700; letter-spacing:
 .recent time { color: var(--muted); }
 .recent span { color: var(--text); overflow-wrap: anywhere; }
 
+/* ペダル(ブレーキとアクセルの踏み込み) */
+.pedal-open { width: 100%; }
+.pedals { display: grid; gap: 14px; max-width: 980px; margin: 0 auto; padding: 18px 20px 28px; }
+.pedal-head { display: flex; align-items: center; gap: 12px; }
+.pedal-head .btn { flex: none; white-space: nowrap; }
+.pedal-head h2 { margin: 0; font-size: 15px; font-weight: 400; color: var(--muted); }
+.pedal-now { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pv { display: grid; padding: 8px 14px; background: var(--panel); border-radius: 10px; border-left: 6px solid var(--line); }
+.pv span { font-size: 15px; color: var(--muted); }
+.pv b { font-size: clamp(48px, 16vw, 96px); line-height: 1.05; font-weight: 700; }
+.pv.brake { border-left-color: var(--rec); }
+.pv.accel { border-left-color: var(--ok); }
+.pedal-graph { width: 100%; height: min(58vh, 480px); display: block; background: var(--panel); border-radius: 10px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .pedals { grid-template-columns: minmax(0, 220px) minmax(0, 1fr); align-items: start; padding-top: 12px; }
+  .pedal-head { grid-column: 1 / -1; }
+  .pedal-now { grid-template-columns: 1fr; }
+  .pv b { font-size: min(64px, 17vh); }
+  .pedal-graph { height: calc(100vh - 90px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
@@ -213,7 +234,9 @@ body.running .main-btn .top { font-size: 40px; font-weight: 700; letter-spacing:
         <select id="quality"></select>
         <small id="qualityHint"></small>
       </label>
-      <label class="quality" id="sceneBox"><span data-i18n>録画するシーン</span>
+      <label class="toggle" id="acrAutoBox" hidden><input type="checkbox" id="acrAuto">
+        <span><span data-i18n>ACR のステージで自動で記録する</span><small id="acrAutoHint"></small></span></label>
+      <label class="quality" id="sceneBox"><span id="sceneTitle" data-i18n>録画するシーン</span>
         <select id="scene"></select>
         <small id="sceneHint"></small>
       </label>
@@ -221,6 +244,7 @@ body.running .main-btn .top { font-size: 40px; font-weight: 700; letter-spacing:
     </div>
 
     <button class="marker" id="markerBtn" disabled data-i18n>マーカーを打つ</button>
+    <button class="btn pedal-open" id="pedalsBtn" data-i18n>ペダル</button>
 
     <dl class="live">
       <div><dt data-i18n>ゲームの状態</dt><dd id="lvState">—</dd></div>
@@ -261,6 +285,17 @@ body.running .main-btn .top { font-size: 40px; font-weight: 700; letter-spacing:
     <p class="hint" data-i18n>スマホをPCと同じWi-Fiにつないでから読み取ってください。開けないときは、Windowsのファイアウォールでこのアプリの「プライベートネットワーク」を許可してください。</p>
   </aside>
 </main>
+<section class="pedals" id="pedals" hidden>
+  <div class="pedal-head">
+    <button class="btn" id="pedalsBack" data-i18n>戻る</button>
+    <h2 id="pedalsTitle"></h2>
+  </div>
+  <div class="pedal-now">
+    <div class="pv brake"><span data-i18n>ブレーキ</span><b id="pvBrake">—</b></div>
+    <div class="pv accel"><span data-i18n>アクセル</span><b id="pvAccel">—</b></div>
+  </div>
+  <canvas class="pedal-graph" id="pedalGraph"></canvas>
+</section>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="/i18n-data.js"></script>

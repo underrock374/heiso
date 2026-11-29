@@ -6,6 +6,8 @@ HEISO の記録アプリ(`csharp/Fh6.Recorder`、書き出し処理は `csharp/F
 - 形式の識別子: `session.json` の `format` = `fh6-recorder/1`
   (アプリ名の変更に合わせて `heiso-session/1` へ改める予定。読み込み側は両方を受け付けること)
 - 後方互換を壊す変更(列の削除・意味の変更)は識別子の数字を上げる。項目の追加は数字を変えない
+- ゲームは `session.json` の `game`(`fh6` / `acr`。2026-11-28 から)。キーが無ければ `fh6`。`telemetry.csv.gz` と `telemetry.raw.gz` の中身はゲームごとに違う。
+  この文書の `telemetry.csv.gz`・`telemetry.raw.gz` の節は FH6 のもの。Assetto Corsa Rally は下の「Assetto Corsa Rally の記録」
 
 ## セッションフォルダ
 
@@ -14,6 +16,7 @@ HEISO の記録アプリ(`csharp/Fh6.Recorder`、書き出し処理は `csharp/F
 フォルダ名は、先頭が `yyyyMMdd_HHmmss`(記録を始めた日時)なら、後ろにコメントを付けてよい(`SessionFolderName`)。
 
 - 記録アプリは、記録を始めるときにメモを入れていれば `yyyyMMdd_HHmmss#メモ` にする(フォルダ名に使えない文字は `_` に置き換え、40 文字まで)
+- Assetto Corsa Rally の記録は `yyyyMMdd_HHmmss#ACR`(メモがあれば `#ACR_メモ`)。どのゲームかは `session.json` の `game` で決める(フォルダ名は人が見分けるため)
 - 利用者が後から名前を変えてもよい。日時とコメントの間の記号は無くても、`#` 以外(`＃` `_` `-` 空白など)でもよい。例: `20260927_211710#夏_鳥野山`、`20260927_211710夏_鳥野山`
 - ファイルの場所は `session.json` の中でフォルダからの相対で書くので、名前を変えても開ける。フォルダ名を記録の識別に使うときは先頭の日時の部分だけを使う
 
@@ -115,6 +118,7 @@ HEISO の記録アプリ(`csharp/Fh6.Recorder`、書き出し処理は `csharp/F
 | キー | 内容 |
 |---|---|
 | `format` / `app_version` | 形式の識別子と、書き出したアプリの版 |
+| `game` | 記録したゲーム。`fh6` / `acr`(2026-11-28 から。キーが無い記録は `fh6`) |
 | `complete` | 記録が正常に終わったら true。記録中は 30 秒ごとに false のまま途中保存される |
 | `session` | `label` `note` `is_reference` `autodrive` `weather` `time_of_day` `car_hint` `tune_id` `assists{abs,tcs,stm,line,shift}`(手入力用。未入力は null)、`started_at` / `ended_at`(ローカル時刻 ISO 8601)、`started_recv_time` / `ended_recv_time` |
 | `files` | `telemetry_csv`、`telemetry_raw`、`video`(フォルダ内なら相対名、外なら絶対パス) |
@@ -305,7 +309,7 @@ OBS の設定値そのものは書き換えない(外から書き換えると OB
 | キー | 内容 |
 |---|---|
 | `basis` | `race_time`(リプレイ。レースタイムでつないだ最終の時間軸 `RaceTimeline` に、`replay_zero_video_sec` で合わせる)/ `recv_time`(ライブ。`points` で合わせる) |
-| `method` | `auto_black_motion`(黒と動きで自動)/ `auto_black`(黒だけで自動。動きの検算が通らなかった)/ `manual` |
+| `method` | `auto_black_motion`(黒と動きで自動)/ `auto_black`(黒だけで自動。動きの検算が通らなかった)/ `manual`。ACR は `auto_loading_black` / `auto_loading`(下の「Assetto Corsa Rally のリプレイ」) |
 | `confidence` | 自動のときの確度。`high` / `low`。手動なら null |
 | `replay_zero_video_sec` | リプレイの先頭(レースタイム 0)の動画の秒(`basis` が `race_time` のとき) |
 | `shift_sec` | リプレイのずらし量(秒。正なら、同じレースタイムに当たる動画の秒が増える = 映像を後ろへ)。「同期の微調整」の小窓に「映像を ○ ms 前へずらしました」と出る量そのもの。無ければ 0(2026-10-11)。
@@ -320,8 +324,84 @@ OBS の設定値そのものは書き換えない(外から書き換えると OB
 先頭の秒 = `replay_zero_video_sec` + `shift_sec`(保存したずらし量だけ。見えない所で足す量は無い)。`replay_zero_video_sec` と `replay_end_video_sec` は映像で決めた値(黒の始まり・利用者が選んだコマ)のままで、ずらし量は含めない。
 ずらし量の既定(映像を前へ 5 コマ = 30fps で 167 ms)は、164031 のリプレイでブレーキランプ・変速の音とグラフを見比べて、利用者が合わせた量(2026-10-11)。ずれの原因は未確認(リプレイの描画とテレメトリーの値の間の遅れか、黒の検出の位置か)
 
+**Assetto Corsa Rally のリプレイ**(`game: acr`、2026-11-29。作業指示 014): ACR のリプレイは、ステージの中の走りを**実時間で**、リスポーン・リセットも含めて流す(FH6 のように最終の時間軸だけにはならない)。
+そのため、リプレイと走りのずれは 1 つの値になり、ライブの動画と同じ形で持つ: `kind: replay`、`content: live`、`sync.basis: recv_time`、`points` に 1 点(走りのスタートの行の `recv_time` と、そのリプレイの中の動画の秒)。
+`sync.method` は `auto_loading_black`(右下の「Loading」でリプレイを区切り、リプレイの終わり = 走りの画面が止まった時刻で合わせ、リスポーンの短い暗転の終わりが走りとリプレイで合うことを確かめた)/ `auto_loading`(Loading だけ。暗転では確かめられなかった)/ `manual`。
+どちらも、ずれは Loading の出始めで決める(暗転の始まりはリプレイの方が早いので、合わせには使わない。2026-11-29)。
+`replay_zero_video_sec`・`replay_end_video_sec` は、見つけたリプレイの区間(Loading と Loading の間)の動画の秒で、表示にだけ使う。`shift_sec` は 0、`clean_duration_sec` は null。
+
 **知らないキーの扱い**: C# のアプリ(記録アプリ、`--resync`、再生アプリ)は、`session.json` を読んで書き戻すとき、自分の知らないキーも消さずに残す。
 新しいキーを足すときは、古いアプリで一度保存されても消えないことを前提にしてよい。
+
+## Assetto Corsa Rally の記録(`game: acr`、2026-11-28)
+
+Assetto Corsa Rally(ACR)の共有メモリ(`Localcpmf_physics`・`Localcpmf_graphics`・`Localcpmf_static`。ACC と同じ配置)を読んで書く。
+値の意味と、ステージの開始・ゴール・リスポーンなどの見分け方は `docs/telemetry-field-notes.md` のセクション 12。判定は記録に書かず、読むときに行う。
+配置(オフセット)は `csharp/Fh6.Core/Games/Acr/AcrLayout.cs` に 1 か所だけ書く。
+
+**名前の欄は書かない**: static の `PlayerName`・`PlayerSurname`・`PlayerNick`(利用者の名前)は、CSV にも生のバイト列にも書かない(生のバイト列では 0 で埋める)。
+
+### telemetry.csv.gz(ACR)
+
+- 1 行 = 記録アプリが共有メモリを 1 回読んだもの。**約 10ms ごと(100 回/秒)**。physics(約 333〜400 回/秒で更新)と graphics(約 45〜80 回/秒)の、そのときの最新の値を 1 行に並べる。
+  間隔は一定ではない(PC の時計の都合)。時間の積分・微分は `recv_time` の実差分で行う
+- アイドル行の圧縮はしない(一時停止・リプレイ・結果の画面の間も、毎回 1 行)。走りの行かどうかは読むときに決める
+- 大きさの目安: 1 分あたり約 1.2MB(2026-11-28 の Afon Bidno の記録から、12 分で 14.6MB)
+- 数値は invariant culture。float の NaN/∞ は空欄。値は ACR のまま(単位・向きを直さない)
+- 輪の並びは ACR の配列の順(`fl` = 0、`fr` = 1、`rl` = 2、`rr` = 3)。ベクトルは `_x`・`_y`・`_z`
+
+| 列 | ページ(オフセット) | 単位・意味 |
+|---|---|---|
+| `recv_time` | | 読んだ PC の時刻。epoch 秒(UTC)の小数。動画との同期はこの時計(FH6 と同じ) |
+| `physics_packet` / `graphics_packet` | physics(0)/ graphics(0) | `PacketId`。更新ごとに増える。飛べば取りこぼし、同じ値が続けば更新が止まっている(一時停止・メニュー) |
+| `gas` / `brake` / `clutch` | physics(4 / 8 / 364) | 0〜1。`clutch` は 1 = つながっている |
+| `gear` | physics(16) | 0 = 後退、1 = ニュートラル、2 = 1 速、3 = 2 速 … |
+| `rpms` | physics(20) | rpm(int32) |
+| `steer_angle` | physics(24) | −1〜1 の割合(角度ではない) |
+| `speed_kmh` | physics(28) | km/h |
+| `velocity_x/y/z` | physics(32〜40) | m/s。世界の向き(右手系、y が上) |
+| `acc_g_x/y/z` | physics(44〜52) | G。車体の向き。軸の向きと正負は未確認。着地やリセットで 100 を超える瞬間がある |
+| `wheel_slip_fl/fr/rl/rr` | physics(56〜68) | 輪の滑りの大きさ |
+| `wheel_load_fl/fr/rl/rr` | physics(72〜84) | N。浮いた輪は 0 |
+| `wheel_angular_speed_fl/fr/rl/rr` | physics(104〜116) | rad/s |
+| `suspension_travel_fl/fr/rl/rr` | physics(184〜196) | m |
+| `heading` / `pitch` / `roll` | physics(208 / 212 / 216) | rad。`heading` = atan2(−`velocity_x`, `velocity_z`) と合う |
+| `abs` | physics(252) | ABS が働いている間 1 |
+| `local_angular_velocity_x/y/z` | physics(296〜304) | rad/s。車体の向き。軸の向きと正負は未確認 |
+| `tyre_contact_point_fl/fr/rl/rr_x/y/z` | physics(420〜464) | m。世界座標の接地点。浮いた輪は (0, 0, 0) |
+| `local_velocity_x/y/z` | physics(568〜576) | m/s。車体の向き |
+| `mz_fl/fr/rl/rr` / `fx_fl/…` / `fy_fl/…` | physics(592 / 608 / 624) | N(`mz` は N·m)。タイヤのねじれ・前後・横の力 |
+| `slip_ratio_fl/fr/rl/rr` | physics(640〜652) | スリップ率。−1 = ロック |
+| `slip_angle_fl/fr/rl/rr` | physics(656〜668) | rad |
+| `current_time_sec` | graphics(12、文字列) | ステージ(周回のコースでは周)の時間。`mm:ss.fff` を秒に直したもの。空(メニュー)なら空欄。ペナルティは入らない |
+| `distance_traveled` | graphics(156) | m。リスポーンで戻る。周回のコースでは 1 周ごとに 0 に戻る |
+| `car_x` / `car_y` / `car_z` | graphics(256〜264) | m。`CarCoordinates` の 1 つ目の枠(自分の車の位置)。右手系、y が上。メニューの間は 0 |
+
+値が 0 か一定のままの項目(`Status`・`iCurrentTime`・`CompletedLaps`・`brakePressure` など。セクション 12)は書かない。必要になったら列を足す(識別子は変えない)。
+
+### telemetry.raw.gz(ACR)
+
+列を足すときや、配置の誤りを直したときに CSV を作り直すための生データ。**記録アプリの設定 `SaveAcrRawPages` が true のときだけ書く**(既定 false。11 分で約 90MB になるため)。gzip の中身(リトルエンディアン):
+
+```
+"ACRRAW01"(8 バイト ASCII)
+以降、ページを写すたびに: double recv_time | uint8 ページ(0 = physics、1 = graphics、2 = static) | uint16 len | byte[len] ページ
+```
+
+- physics と graphics は `PacketId` が変わったときだけ(更新ごと。CSV の行の間引きをしない)
+- static は記録の始めと、中身が変わったとき。名前の欄(オフセット 200〜397)は 0 で埋める
+
+### 出来事(`events[]`、ACR)
+
+| `type` | いつ | `data` |
+|---|---|---|
+| `stage_entered` | static の `Track` が空 → 値あり(ステージ・コースに入った)。記録の始めにステージにいれば、そのときに 1 回 | `track`、`track_configuration`、`car_model`、`track_spline_length`(static の値のまま) |
+| `stage_left` | static の `Track` が値あり → 空(ステージを中断した、メインメニューに出た) | `track` |
+
+ステージの開始・ゴール・やり直し・リスポーン・リプレイは出来事にしない(テレメトリーから読むときに見分ける)。
+
+`stats`(ACR): `packets_received` は読んだ回数、`rows_written` は CSV の行数、`effective_hz`・`median_interval_ms`・`interval_jumps`(100ms 超)・`max_interval_ms` は読んだ間隔、`duration_sec`。
+FH6 だけの `idle_rows_collapsed`・`bad_size_packets`・`race_state_transitions`・`cars_seen` は 0 か空。ACR だけの値: `physics_updates`・`graphics_updates`(更新を見た数)、`physics_skipped_packets`(`PacketId` の飛びの合計)、`torn_reads`(書き換えの途中を読んで読み直した数)
 
 ## 配布パッケージ(`.heiso.zip`)
 
@@ -374,20 +454,29 @@ OBS の設定値そのものは書き換えない(外から書き換えると OB
   出来事はこのレースを後から直したもの(`race_edited` / `course_confirmed`)だけ、印(`markers`)は入れない(元の時刻のため)
 - **音声を入れない**を選んだときは、音声のトラックを書かない(作り直さずに切り出すときも、作り直すときも)
 
+**Assetto Corsa Rally の記録**(`game: acr`、2026-11-29。作業指示 015): 形式は `heiso-package/1` のまま。中身の作りは FH6 と同じで、違うのは次だけ。
+
+- `telemetry.csv.gz` は ACR の CSV(「Assetto Corsa Rally の記録」の列)を、元の文字のまま切り出したもの。`session.json` の `game` は `acr` のまま
+- レース・スキップ区間(やり直し・一時停止・リスポーンのあとの待ち)・コース名・車名は、ACR の読み手(`AcrRun`)で決める
+- 範囲はスタートの 5 秒前〜ゴールの 5 秒後(ゴールのあとはマーシャルの場面。名前の出る画面は無い)
+- **リプレイ**(`kind: replay`、`content: live`。作業指示 014)は、ライブの動画と同じ書き出し(同期の点 1 つ。テレメトリーは振り直さない。スキップ区間も録画と同じ)。
+  `package.json` の `capture` は `replay`、`telemetry_retimed` は null、`video.sync_method` は `manual`。
+  再生アプリは「先頭の行がスタート」とみなすかを `telemetry_retimed` で決める(FH6 のリプレイのパッケージは `capture` と両方付いている)
+
 **`package.json`**(キーは snake_case。分からない値は null):
 
 | キー | 内容 |
 |---|---|
 | `format` | `heiso-package/1`。互換を壊す変更で数字を上げる。再生アプリは数字が違うパッケージを開かない |
 | `app_version` / `created_at` | 作ったアプリの版と日時(`yyyy-MM-ddTHH:mm:sszzz`) |
-| `game` | `fh6` |
-| `position_kind` | `world`(ゲーム内の世界座標。x = 東、y = 上、z = 北の左手系) |
+| `game` | 記録のゲーム。`fh6` / `acr`(2026-11-29 から。それより前のパッケージは常に `fh6`) |
+| `position_kind` | `world`(ゲーム内の世界座標。FH6 は x = 東、y = 上、z = 北の左手系。ACR は CSV の値のまま右手系で、読み手が左手系に直す) |
 | `source_session` | 元の記録のフォルダ名 |
 | `course` | `name`(登録名。記録アプリで一致・登録・直したもの)、`start_x`・`start_z`(m)・`start_yaw`(ラジアン): レース開始の位置と向き(コースの照合用) |
-| `car` | `name`・`setup`(記録アプリで確定・直したもの)、`ordinal`・`class_raw`・`pi`・`drivetrain_raw`・`cylinders`(レース開始の行のテレメトリーの値) |
+| `car` | `name`・`setup`(記録アプリで確定・直したもの。ACR は static の `CarModel`)、`ordinal`・`class_raw`・`pi`・`drivetrain_raw`・`cylinders`(レース開始の行のテレメトリーの値。ACR には無いので null) |
 | `autodrive` / `assists` | `session.autodrive` と `session.assists` の写し |
 | `view` | 視点。今は記録していないので null |
-| `capture` | `live`(ライブ走行の動画。録画と、割り当てたライブの動画)/ `replay`(リプレイ)。2026-10-11 より前のパッケージは null |
+| `capture` | `live`(ライブ走行の動画。録画と、割り当てたライブの動画)/ `replay`(リプレイ。FH6 の振り直したリプレイと、ACR のリプレイ)。2026-10-11 より前のパッケージは null |
 | `race` | `start_recv_time`・`end_recv_time`(レース開始の行とゴールの行 = ゴール直後の断片を除いたレース中の最後の行)、`restart`、`finished`(完走したか。推定)、`finished_by`(何で決めたか: `lap` = ゴールで周回数が増えた / `results` = 直後のリザルト画面で時計が進んだ / `menu` = 直後の停止区間で時計が止まっていた(中断)/ `log_end` = リザルト画面のまま記録が終わった / `speed` = 終えた瞬間の速度と停止区間の長さ)、`end_reason`(`race_end` / `next_start` / `log_end`)、`race_time_sec`(完走ならゴールの行の `cur_race_time`。ゴール直後の断片の行は、リザルト画面の分だけ時計が進んでいるので使わない。それ以外は null)、`laps`(走り終えた周の数。レース中の `lap_no` の最大。完走で、ゴールで周回数が増えなかったときは最後の周の分を 1 足す) |
 | `video` | `file`(`video.mp4`)、`duration_sec`、`fps`、`cut_from_sec`(元の録画の何秒から切り出したか)、`sync_method`(`started_event` / 手動補正があれば `manual` / 割り当てたライブの動画は `manual` / リプレイは `replay_race_time`)、`manual_shift_sec`(録画の手動補正のずらし量。無ければ 0。割り当てた動画は 0)、`audio`(音声を入れたか。2026-10-11 より前のパッケージには無い)、`reencoded`(ffmpeg で作り直したときだけ。元の画質のまま切り出したなら null: `encoder`(`h264_nvenc` / `h264_amf` / `h264_qsv` / `libx264`)、`height`(720)、`video_kbps`、`audio_kbps`、`ffmpeg_version`) |
 | `telemetry_retimed` | テレメトリーの `recv_time` を仮想の時刻に振り直したか(リプレイ)。振り直していなければ null。`race` の範囲も仮想の時刻 |
